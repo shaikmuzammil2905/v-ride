@@ -489,3 +489,61 @@ export async function openRazorpayCheckout({
     verified: true
   });
 }
+
+// --- Automatic GPS & Reverse Geocoding Helper ---
+export async function detectCurrentGpsWithAddress() {
+  const fallback = {
+    lat: 17.4948,
+    lng: 78.3578,
+    area: 'Miyapur',
+    city: 'Hyderabad',
+    address: 'Miyapur, Hyderabad, Telangana',
+    isFallback: true
+  };
+
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    return fallback;
+  }
+
+  const coords = await new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: Number(pos.coords.latitude.toFixed(5)), lng: Number(pos.coords.longitude.toFixed(5)) }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 7000, maximumAge: 30000 }
+    );
+  });
+
+  if (!coords) return fallback;
+
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.lat}&lon=${coords.lng}&zoom=16&addressdetails=1`
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const addr = data.address || {};
+      const area = addr.suburb || addr.neighbourhood || addr.road || addr.town || addr.village || 'Hyderabad';
+      const city = addr.city || addr.state_district || addr.state || 'Hyderabad';
+      const display = data.display_name || `${area}, ${city}`;
+      return {
+        lat: coords.lat,
+        lng: coords.lng,
+        area,
+        city,
+        address: display,
+        isFallback: false
+      };
+    }
+  } catch {
+    // ignore reverse geocode network failure
+  }
+
+  return {
+    lat: coords.lat,
+    lng: coords.lng,
+    area: 'Current Location',
+    city: 'Hyderabad',
+    address: `GPS (${coords.lat}, ${coords.lng})`,
+    isFallback: false
+  };
+}

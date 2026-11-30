@@ -98,6 +98,8 @@ export const RiderPanel = ({ onLogout }) => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const [liveGps, setLiveGps] = useState({ lat: 17.4920, lng: 78.3610, active: false });
+
   // Sync with backend on mount + poll every 15s
   useEffect(() => {
     const syncRider = () => {
@@ -111,6 +113,27 @@ export const RiderPanel = ({ onLogout }) => {
     const timer = setInterval(syncRider, 15000);
     return () => clearInterval(timer);
   }, []);
+
+  // Live Rider GPS Tracking when ON DUTY
+  useEffect(() => {
+    if (!rider.isOnline || typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLiveGps((p) => ({ ...p, active: false }));
+      return;
+    }
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const coords = {
+          lat: Number(pos.coords.latitude.toFixed(5)),
+          lng: Number(pos.coords.longitude.toFixed(5)),
+          active: true
+        };
+        setLiveGps(coords);
+      },
+      () => setLiveGps((p) => ({ ...p, active: true })),
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 8000 }
+    );
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [rider.isOnline]);
 
   const handleToggleDuty = async () => {
     const nextOnline = !rider.isOnline;
@@ -571,6 +594,14 @@ export const RiderPanel = ({ onLogout }) => {
                       <span>👋</span>
                     </h1>
                     <p className="text-xs text-gray-300">Rider Partner · {rider.vehicleType}</p>
+                    <p className="text-[10px] text-[#FFD000] font-bold flex items-center gap-1 mt-0.5">
+                      <MapPin className="w-3 h-3" />
+                      <span>
+                        {rider.isOnline
+                          ? `Live GPS: ${liveGps.lat}, ${liveGps.lng}`
+                          : 'GPS Paused (Off Duty)'}
+                      </span>
+                    </p>
                   </div>
 
                   <button

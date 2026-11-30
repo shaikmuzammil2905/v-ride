@@ -1,14 +1,32 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Menu, Bell, ChevronDown, MapPin, ChevronRight,
   ArrowRight, ShieldCheck, Star, RotateCcw, Zap, Navigation
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { detectCurrentGpsWithAddress } from '../../services/api';
 import DrawerMenu from '../common/DrawerMenu';
 
 export const CustomerHome = ({ onNavigate }) => {
   const { currentUser, selectedLocation, setSelectedLocation, activeFoodOrder, notifications } = useApp();
   const [showLocationModal, setShowLocationModal] = useState(false);
+  const [detectingGps, setDetectingGps] = useState(false);
+
+  const handleUseCurrentGps = async () => {
+    setDetectingGps(true);
+    const gps = await detectCurrentGpsWithAddress();
+    setDetectingGps(false);
+    setSelectedLocation(`${gps.area}, ${gps.city}`);
+    setShowLocationModal(false);
+  };
+
+  useEffect(() => {
+    detectCurrentGpsWithAddress().then((gps) => {
+      if (!gps.isFallback && gps.area) {
+        setSelectedLocation(`${gps.area}, ${gps.city}`);
+      }
+    });
+  }, []);
   const [showDrawer, setShowDrawer] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
 
@@ -390,6 +408,18 @@ export const CustomerHome = ({ onNavigate }) => {
               <button onClick={() => setShowLocationModal(false)} className="w-7 h-7 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 font-bold text-xs">✕</button>
             </div>
             <div className="mt-3 space-y-1.5 max-h-64 overflow-y-auto">
+              <button
+                type="button"
+                onClick={handleUseCurrentGps}
+                disabled={detectingGps}
+                className="w-full text-left px-3 py-2.5 rounded-xl text-xs font-black bg-[#FFF9DB] border border-[#FFD400] text-black flex items-center justify-between transition"
+              >
+                <span className="flex items-center gap-2">
+                  <MapPin className="w-3.5 h-3.5 text-red-500" />
+                  {detectingGps ? 'Detecting live GPS...' : 'Use Current Live GPS Location'}
+                </span>
+                <span className="text-[10px] font-black uppercase text-amber-800">Auto</span>
+              </button>
               {hyderabadLocations.map((loc) => (
                 <button
                   key={loc}

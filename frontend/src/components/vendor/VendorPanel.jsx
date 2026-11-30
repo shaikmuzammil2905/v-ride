@@ -12,7 +12,7 @@ import {
   VendorReviewsView,
   VendorSupportView
 } from './VendorSubViews';
-import { apiRequest, uploadMediaToS3 } from '../../services/api';
+import { apiRequest, uploadMediaToS3, detectCurrentGpsWithAddress } from '../../services/api';
 
 export const VendorPanel = ({ onLogout }) => {
   const [activeTab, setActiveTab] = useState('home'); // 'home' | 'orders' | 'menu' | 'wallet' | 'profile'
@@ -552,6 +552,32 @@ export const VendorPanel = ({ onLogout }) => {
                       <span className="text-[11px] text-emerald-600 font-bold">{restaurant.isOpen ? 'Open – Receiving Orders' : 'Closed'}</span>
                     </div>
                     <input type="checkbox" checked={restaurant.isOpen} onChange={handleToggleOpen} className="w-5 h-5 accent-emerald-600" />
+                  </div>
+                  <div className="p-4 flex items-center justify-between gap-3">
+                    <div className="flex-1">
+                      <span className="font-black text-xs block">Restaurant Address & GPS</span>
+                      <input
+                        type="text"
+                        value={restaurant.address}
+                        onChange={(e) => setRestaurant((p) => ({ ...p, address: e.target.value }))}
+                        className="mt-1 w-full text-[11px] text-gray-700 font-semibold border border-gray-200 rounded-lg px-2.5 py-1.5"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const gps = await detectCurrentGpsWithAddress();
+                        setRestaurant((p) => ({ ...p, address: gps.address, gps: { lat: gps.lat, lng: gps.lng } }));
+                        await apiRequest(`/vendor/${restaurant.id}/settings`, {
+                          method: 'PUT',
+                          body: JSON.stringify({ address: gps.address, gps: { lat: gps.lat, lng: gps.lng } })
+                        });
+                        showToast(`GPS Address updated (${gps.lat}, ${gps.lng})`);
+                      }}
+                      className="px-3 py-2 rounded-xl bg-[#FFD000] text-black font-black text-[10px] shrink-0"
+                    >
+                      Auto GPS
+                    </button>
                   </div>
                   <div className="p-4 flex items-center justify-between gap-3">
                     <div className="flex-1">

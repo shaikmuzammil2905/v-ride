@@ -3,7 +3,7 @@ import {
   Store, Bike, ArrowLeft, CheckCircle2, MapPin, Upload,
   FileText, Building2, User, ShieldCheck, Search
 } from 'lucide-react';
-import { apiRequest } from '../../services/api';
+import { apiRequest, detectCurrentGpsWithAddress } from '../../services/api';
 
 const saveLocalOnboardingFallback = (type, payload, responseData) => {
   try {
@@ -125,16 +125,29 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
     termsAccepted: false
   });
 
-  const detectGps = (target) => {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const gps = { lat: Number(pos.coords.latitude.toFixed(5)), lng: Number(pos.coords.longitude.toFixed(5)) };
-        if (target === 'restaurant') setRestForm((p) => ({ ...p, gps }));
-        else setRiderForm((p) => ({ ...p, gps }));
-      },
-      () => {}
-    );
+  const [detectingGps, setDetectingGps] = useState(false);
+
+  const detectGps = async (target) => {
+    setDetectingGps(true);
+    const res = await detectCurrentGpsWithAddress();
+    setDetectingGps(false);
+    const gps = { lat: res.lat, lng: res.lng };
+    if (target === 'restaurant') {
+      setRestForm((p) => ({
+        ...p,
+        gps,
+        address: res.address || p.address,
+        area: res.area || p.area,
+        city: res.city || p.city
+      }));
+    } else {
+      setRiderForm((p) => ({
+        ...p,
+        gps,
+        preferredLocation: `${res.area}, ${res.city}`,
+        city: res.city || p.city
+      }));
+    }
   };
 
   const toggleRiderService = (svc) => {
@@ -396,9 +409,9 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
           <input type="text" placeholder="Complete Restaurant Address *" required value={restForm.address} onChange={(e) => setRestForm({ ...restForm, address: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
           <div className="grid grid-cols-2 gap-2">
             <input type="text" placeholder="Area (e.g. Miyapur)" value={restForm.area} onChange={(e) => setRestForm({ ...restForm, area: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
-            <button type="button" onClick={() => detectGps('restaurant')} className="px-3 py-2 rounded-xl bg-white border font-bold text-gray-700 flex items-center justify-center gap-1">
+            <button type="button" onClick={() => detectGps('restaurant')} disabled={detectingGps} className="px-3 py-2 rounded-xl bg-[#FFF9DB] border border-[#FFD000] font-black text-gray-900 flex items-center justify-center gap-1">
               <MapPin className="w-3.5 h-3.5 text-red-500" />
-              <span>{restForm.gps.lat}, {restForm.gps.lng}</span>
+              <span>{detectingGps ? 'Detecting GPS...' : `Auto GPS (${restForm.gps.lat}, ${restForm.gps.lng})`}</span>
             </button>
           </div>
           <div className="grid grid-cols-3 gap-2">

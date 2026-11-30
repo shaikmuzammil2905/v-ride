@@ -6,9 +6,12 @@ import {
 } from 'lucide-react';
 import MapComponent from '../common/MapComponent';
 import { useApp } from '../../context/AppContext';
+import { detectCurrentGpsWithAddress, openRazorpayCheckout } from '../../services/api';
 
 export const RideBooking = ({ onNavigate, onBack }) => {
   const { currentUser, setActiveRide } = useApp();
+  const [detectingGps, setDetectingGps] = useState(false);
+  const [paymentMode, setPaymentMode] = useState('razorpay'); // 'razorpay' | 'cash'
 
   // Booking states
   const [pickup, setPickup] = useState('19-7-326, I.P.D Colony, Miyapur, Hyderabad');
@@ -78,10 +81,14 @@ export const RideBooking = ({ onNavigate, onBack }) => {
     setDrop(dest.title + ', ' + dest.address);
   };
 
-  const handleBookRide = () => {
-    if (!drop) {
-      setDrop('Kukatpally Metro Station, Hyderabad');
-    }
+  const handleUseLiveGps = async () => {
+    setDetectingGps(true);
+    const gps = await detectCurrentGpsWithAddress();
+    setDetectingGps(false);
+    setPickup(gps.address);
+  };
+
+  const confirmRideDispatch = (paymentId = null) => {
     setBookingStep('searching');
     setTimeout(() => {
       setBookingStep('confirmed');
@@ -91,6 +98,8 @@ export const RideBooking = ({ onNavigate, onBack }) => {
         drop: drop || 'Kukatpally Metro Station, Hyderabad',
         vehicleType: selectedVehicle,
         fare: vehicleFares[selectedVehicle]?.fare || 68,
+        paymentId,
+        paymentMode,
         partnerName: 'Ramesh K',
         partnerPhone: '+91 98480 12345',
         partnerRating: 4.8,
@@ -101,6 +110,26 @@ export const RideBooking = ({ onNavigate, onBack }) => {
       };
       setActiveRide(booked);
     }, 1500);
+  };
+
+  const handleBookRide = () => {
+    if (!drop) {
+      setDrop('Kukatpally Metro Station, Hyderabad');
+    }
+    const fare = vehicleFares[selectedVehicle]?.fare || 68;
+    if (paymentMode === 'razorpay') {
+      openRazorpayCheckout({
+        amount: fare,
+        name: 'V RIDE Mobility',
+        description: `${vehicleFares[selectedVehicle]?.label || 'Bike'} Ride Booking`,
+        purpose: 'ride_payment',
+        user: currentUser,
+        onSuccess: ({ paymentId }) => confirmRideDispatch(paymentId),
+        onFailure: () => {}
+      });
+      return;
+    }
+    confirmRideDispatch(null);
   };
 
   return (
@@ -197,6 +226,15 @@ export const RideBooking = ({ onNavigate, onBack }) => {
                   className="w-full text-xs font-bold text-gray-900 bg-transparent focus:outline-none truncate"
                 />
               </div>
+              <button
+                type="button"
+                onClick={handleUseLiveGps}
+                className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[10px] font-black flex items-center gap-1 hover:bg-emerald-100 transition shrink-0"
+                title="Use Live GPS"
+              >
+                <Navigation className="w-3 h-3" />
+                <span>{detectingGps ? '...' : 'GPS'}</span>
+              </button>
               <button
                 onClick={() => alert('Add Stop: Via stop added for multi-location rides.')}
                 className="p-1 rounded-full text-gray-400 hover:text-black hover:bg-gray-200 transition"
@@ -368,9 +406,29 @@ export const RideBooking = ({ onNavigate, onBack }) => {
           </div>
 
           {/* ============================================================ */}
-          {/* 6. GLASSY BOOK RIDE BUTTON                                   */}
+          {/* 6. PAYMENT MODE & GLASSY BOOK RIDE BUTTON                    */}
           {/* ============================================================ */}
-          <div className="pt-2">
+          <div className="pt-2 space-y-2">
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setPaymentMode('razorpay')}
+                className={`py-2 px-3 rounded-xl border font-black ${
+                  paymentMode === 'razorpay' ? 'bg-yellow-50 border-[#FFD600] text-black' : 'bg-white border-gray-200 text-gray-600'
+                }`}
+              >
+                💳 Pay Online (Razorpay)
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentMode('cash')}
+                className={`py-2 px-3 rounded-xl border font-black ${
+                  paymentMode === 'cash' ? 'bg-yellow-50 border-[#FFD600] text-black' : 'bg-white border-gray-200 text-gray-600'
+                }`}
+              >
+                💵 Cash on Ride
+              </button>
+            </div>
             <button
               onClick={handleBookRide}
               className="glass-btn-yellow w-full py-3.5 rounded-2xl text-black font-black text-sm flex items-center justify-center gap-2 active:scale-98"

@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft, Check, Package, ChevronDown, CheckCircle2,
-  ShieldCheck, Phone, MapPin, ArrowRight, Menu, Bell
+  ShieldCheck, Phone, MapPin, ArrowRight, Menu, Bell, Navigation
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { detectCurrentGpsWithAddress, openRazorpayCheckout } from '../../services/api';
 import DrawerMenu from '../common/DrawerMenu';
 
 export const ParcelBooking = ({ onNavigate, onBack }) => {
-  const { setActiveParcel } = useApp();
+  const { currentUser, setActiveParcel } = useApp();
   const [showDrawer, setShowDrawer] = useState(false);
+  const [detectingGps, setDetectingGps] = useState(false);
 
   const [pickup, setPickup] = useState('Miyapur, Hyderabad');
   const [delivery, setDelivery] = useState('Gachibowli, Hyderabad');
@@ -28,26 +30,44 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
     large: 175
   };
 
+  const handleUseLiveGps = async () => {
+    setDetectingGps(true);
+    const gps = await detectCurrentGpsWithAddress();
+    setDetectingGps(false);
+    setPickup(gps.address);
+  };
+
   const handleContinue = () => {
-    const parcelOrder = {
-      id: 'pcl_' + Date.now(),
-      pickup,
-      delivery,
-      parcelSize,
-      itemType,
-      fare: fareMap[parcelSize],
-      senderPhone,
-      receiverName,
-      receiverPhone,
-      instructions,
-      pickupOtp,
-      deliveryOtp,
-      partnerName: 'Suresh Reddy',
-      partnerPhone: '+91 97000 54321',
-      status: 'assigned'
-    };
-    setActiveParcel(parcelOrder);
-    setIsBooked(true);
+    openRazorpayCheckout({
+      amount: fareMap[parcelSize],
+      name: 'V RIDE Parcel',
+      description: `Express Parcel (${parcelSize.toUpperCase()})`,
+      purpose: 'parcel_payment',
+      user: currentUser,
+      onSuccess: ({ paymentId }) => {
+        const parcelOrder = {
+          id: 'pcl_' + Date.now(),
+          pickup,
+          delivery,
+          parcelSize,
+          itemType,
+          fare: fareMap[parcelSize],
+          paymentId,
+          senderPhone,
+          receiverName,
+          receiverPhone,
+          instructions,
+          pickupOtp,
+          deliveryOtp,
+          partnerName: 'Suresh Reddy',
+          partnerPhone: '+91 97000 54321',
+          status: 'assigned'
+        };
+        setActiveParcel(parcelOrder);
+        setIsBooked(true);
+      },
+      onFailure: () => {}
+    });
   };
 
   return (
@@ -137,6 +157,14 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
                   className="w-full text-xs font-bold text-gray-900 bg-transparent focus:outline-none"
                 />
               </div>
+              <button
+                type="button"
+                onClick={handleUseLiveGps}
+                className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[10px] font-black flex items-center gap-1 hover:bg-emerald-100 shrink-0"
+              >
+                <Navigation className="w-3 h-3" />
+                <span>{detectingGps ? '...' : 'GPS'}</span>
+              </button>
             </div>
 
             {/* Delivery Location */}
