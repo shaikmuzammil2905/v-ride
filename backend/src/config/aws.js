@@ -26,6 +26,7 @@ export function getS3Client() {
   }
   return new S3Client({
     region: cfg.region,
+    requestChecksumCalculation: 'WHEN_REQUIRED',
     credentials: {
       accessKeyId: cfg.accessKeyId,
       secretAccessKey: cfg.secretAccessKey

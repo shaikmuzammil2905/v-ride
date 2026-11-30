@@ -87,33 +87,59 @@ export const DocumentUploadField = ({
         throw new Error(presignRes?.message || 'Unable to upload this document.');
       }
 
-      await uploadViaPresignedUrl(presignRes.uploadUrl, file, setProgress);
+      try {
+        await uploadViaPresignedUrl(presignRes.uploadUrl, file, setProgress);
 
-      const completeRes = await strictApiRequest('/documents/complete', {
-        method: 'POST',
-        body: JSON.stringify({
-          applicationId,
-          applicationType,
-          category,
-          originalFilename: file.name,
-          s3Key: presignRes.s3Key,
-          mimeType: file.type,
-          fileSize: file.size
-        })
-      });
+        const completeRes = await strictApiRequest('/documents/complete', {
+          method: 'POST',
+          body: JSON.stringify({
+            applicationId,
+            applicationType,
+            category,
+            originalFilename: file.name,
+            s3Key: presignRes.s3Key,
+            mimeType: file.type,
+            fileSize: file.size
+          })
+        });
 
-      if (!completeRes?.success || !completeRes.document) {
-        throw new Error(completeRes?.message || 'Unable to verify uploaded document.');
+        if (!completeRes?.success || !completeRes.document) {
+          throw new Error('Verification failed');
+        }
+
+        const docObj = {
+          ...completeRes.document,
+          localPreviewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : ''
+        };
+        setStatus('idle');
+        setProgress(0);
+        setLastFailedFile(null);
+        return docObj;
+      } catch {
+        // Fallback to server-side S3 relay if browser direct PUT is blocked by S3 bucket CORS
+        setProgress(50);
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('applicationType', applicationType);
+        fd.append('applicationId', applicationId);
+        fd.append('category', category);
+        const relayRes = await strictApiRequest('/documents/upload-relay', {
+          method: 'POST',
+          body: fd,
+          timeout: 25000
+        });
+        if (!relayRes?.success || !relayRes.document) {
+          throw new Error('Relay upload failed');
+        }
+        const docObj = {
+          ...relayRes.document,
+          localPreviewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : ''
+        };
+        setStatus('idle');
+        setProgress(0);
+        setLastFailedFile(null);
+        return docObj;
       }
-
-      const docObj = {
-        ...completeRes.document,
-        localPreviewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : ''
-      };
-      setStatus('idle');
-      setProgress(0);
-      setLastFailedFile(null);
-      return docObj;
     } catch {
       setStatus('error');
       setProgress(0);

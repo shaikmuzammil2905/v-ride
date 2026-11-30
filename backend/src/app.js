@@ -53,9 +53,9 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
-// Ensure DB schema is ready for API routes (allow /api/documents/presign & /api/health to run independently if needed)
+// Ensure DB schema is ready for API routes (allow /api/health & /api/documents/* to handle S3 independently if DB is cold)
 app.use('/api', async (req, res, next) => {
-  if (req.path === '/health' || req.path === '/documents/presign') {
+  if (req.path === '/health' || req.path.startsWith('/documents/')) {
     return next();
   }
   try {

@@ -211,6 +211,7 @@ router.put('/admin/settings', requireAuth, requireRole('admin', 'super_admin'), 
 // --- Direct-to-S3 Document Upload & Admin Document Verification Routes ---
 router.post('/documents/presign', documentUploadController.presignUpload);
 router.post('/documents/complete', documentUploadController.completeUpload);
+router.post('/documents/upload-relay', upload.single('file'), documentUploadController.uploadRelay);
 router.delete('/documents/:docId', documentUploadController.removeDocument);
 router.get('/admin/applications/:appId/documents', requireAuth, requireRole('admin', 'super_admin'), documentUploadController.listApplicationDocumentsForAdmin);
 router.get('/admin/documents/:docId/url', requireAuth, requireRole('admin', 'super_admin'), documentUploadController.getAdminDocumentUrl);
