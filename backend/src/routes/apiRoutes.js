@@ -37,6 +37,7 @@ import {
   requireRole
 } from '../controllers/authSystemController.js';
 import { onboardingController } from '../controllers/onboardingController.js';
+import { documentUploadController } from '../controllers/documentUploadController.js';
 
 const router = express.Router();
 const upload = multer({
@@ -206,6 +207,14 @@ router.delete('/admin/accounts/:id', requireAuth, requireRole('admin', 'super_ad
 router.get('/admin/audit-logs', requireAuth, requireRole('admin', 'super_admin'), adminGovernanceController.listAuditLogs);
 router.get('/admin/settings', requireAuth, requireRole('admin', 'super_admin'), adminGovernanceController.getSettings);
 router.put('/admin/settings', requireAuth, requireRole('admin', 'super_admin'), adminGovernanceController.updateSettings);
+
+// --- Direct-to-S3 Document Upload & Admin Document Verification Routes ---
+router.post('/documents/presign', documentUploadController.presignUpload);
+router.post('/documents/complete', documentUploadController.completeUpload);
+router.delete('/documents/:docId', documentUploadController.removeDocument);
+router.get('/admin/applications/:appId/documents', requireAuth, requireRole('admin', 'super_admin'), documentUploadController.listApplicationDocumentsForAdmin);
+router.get('/admin/documents/:docId/url', requireAuth, requireRole('admin', 'super_admin'), documentUploadController.getAdminDocumentUrl);
+router.put('/admin/documents/:docId/verify', requireAuth, requireRole('admin', 'super_admin'), documentUploadController.verifyDocument);
 
 // --- Partner Onboarding & Admin Approval Routes ---
 router.post('/onboarding/restaurant', onboardingController.submitRestaurant);

@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   CheckCircle2, XCircle, Clock, Eye, Search, RefreshCw,
-  FileText, MapPin, Building2, User, Bike, Store, ShieldAlert
+  FileText, MapPin, Building2, User, Bike, Store, ShieldAlert, Download
 } from 'lucide-react';
 import { strictApiRequest } from '../../services/api';
 
@@ -33,6 +33,46 @@ export const AdminApprovalsModule = ({ applications = [], onRefresh, showToast }
   const [declineModalOpen, setDeclineModalOpen] = useState(false);
   const [declineReason, setDeclineReason] = useState('');
   const [declineError, setDeclineError] = useState('');
+
+  // Uploaded S3 documents state for selectedApp
+  const [appDocuments, setAppDocuments] = useState([]);
+  const [docsLoading, setDocsLoading] = useState(false);
+  const [docRejectTarget, setDocRejectTarget] = useState(null);
+  const [docRejectReason, setDocRejectReason] = useState('');
+
+  const loadAppDocuments = async (app) => {
+    if (!app) {
+      setAppDocuments([]);
+      return;
+    }
+    setDocsLoading(true);
+    const res = await strictApiRequest(`/admin/applications/${app.applicationId || app.id}/documents`);
+    setDocsLoading(false);
+    if (res?.success && Array.isArray(res.data)) {
+      setAppDocuments(res.data);
+    } else {
+      setAppDocuments([]);
+    }
+  };
+
+  useEffect(() => {
+    loadAppDocuments(selectedApp);
+  }, [selectedApp?.id]);
+
+  const handleVerifySingleDocument = async (doc, status, remarks = '') => {
+    const res = await strictApiRequest(`/admin/documents/${doc.id}/verify`, {
+      method: 'PUT',
+      body: JSON.stringify({ status, remarks })
+    });
+    if (!res?.success) {
+      showToast(res?.message || 'Unable to update document verification');
+      return;
+    }
+    setDocRejectTarget(null);
+    setDocRejectReason('');
+    showToast(`Document ${status}`);
+    await loadAppDocuments(selectedApp);
+  };
 
   const nowMs = Date.now();
   const filtered = applications.filter((app) => {
@@ -227,21 +267,115 @@ export const AdminApprovalsModule = ({ applications = [], onRefresh, showToast }
                 </div>
               )}
 
-              <div className="space-y-1.5">
-                <span className="font-black flex items-center gap-1"><FileText className="w-3.5 h-3.5" /> Submitted Documents</span>
-                {(selectedApp.docs || []).map((d, i) => (
-                  <div key={i} className="p-2 rounded-lg bg-gray-50 border border-gray-100 flex justify-between">
-                    <span className="text-[11px] font-semibold">{d}</span>
-                    <span className="text-emerald-600 font-bold">✓</span>
-                  </div>
-                ))}
-                {docUrls.length > 0 && (
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    {docUrls.map(([k, url]) => (
-                      <a key={k} href={url} target="_blank" rel="noreferrer" className="block border rounded-xl overflow-hidden hover:border-[#FFD000]">
-                        <img src={url} alt={k} className="w-full h-20 object-cover" />
-                        <span className="block text-[10px] font-bold p-1 truncate text-center">{k}</span>
-                      </a>
+              <div className="space-y-2">
+                <span className="font-black flex items-center gap-1"><FileText className="w-3.5 h-3.5" /> Uploaded Documents ({appDocuments.length})</span>
+                {docsLoading ? (
+                  <p className="text-[11px] text-gray-500">Loading documents...</p>
+                ) : appDocuments.length === 0 ? (
+                  (selectedApp.docs || []).map((d, i) => (
+                    <div key={i} className="p-2 rounded-lg bg-gray-50 border border-gray-100 flex justify-between">
+                      <span className="text-[11px] font-semibold">{d}</span>
+                      <span className="text-gray-400 font-bold">Ref</span>
+                    </div>
+                  ))
+                ) : (
+                  <div className="space-y-2">
+                    {appDocuments.map((doc) => (
+                      <div key={doc.id} className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[11px] font-black uppercase text-gray-900 block">
+                              {doc.category.replace(/-/g, ' ')}
+                            </span>
+                            <span className="text-[10px] text-gray-600 block truncate">{doc.originalFilename}</span>
+                            <span className="text-[9px] text-gray-400">
+                              Uploaded: {doc.createdAt ? new Date(doc.createdAt).toLocaleString() : 'Recent'}
+                            </span>
+                          </div>
+                          <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase shrink-0 ${STATUS_BADGE[doc.verificationStatus] || 'bg-yellow-100 text-yellow-800'}`}>
+                            {doc.verificationStatus || 'pending'}
+                          </span>
+                        </div>
+
+                        {doc.viewUrl && doc.mimeType?.startsWith('image/') && (
+                          <a href={doc.viewUrl} target="_blank" rel="noreferrer" className="block rounded-lg overflow-hidden border border-gray-200 bg-white">
+                            <img src={doc.viewUrl} alt={doc.originalFilename} className="w-full h-28 object-cover" />
+                          </a>
+                        )}
+
+                        {doc.adminRemarks && (
+                          <p className="text-[10px] text-red-700 font-semibold bg-red-50 p-1.5 rounded">
+                            Remarks: {doc.adminRemarks}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {doc.viewUrl && (
+                            <a
+                              href={doc.viewUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="px-2 py-1 rounded-lg bg-white border border-gray-200 text-[10px] font-bold text-gray-800 inline-flex items-center gap-1"
+                            >
+                              <Eye className="w-3 h-3" /> View
+                            </a>
+                          )}
+                          {doc.downloadUrl && (
+                            <a
+                              href={doc.downloadUrl}
+                              download={doc.originalFilename}
+                              className="px-2 py-1 rounded-lg bg-white border border-gray-200 text-[10px] font-bold text-gray-800 inline-flex items-center gap-1"
+                            >
+                              <Download className="w-3 h-3" /> Download
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleVerifySingleDocument(doc, 'verified', 'Verified by Admin')}
+                            className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-black"
+                          >
+                            Verify
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setDocRejectTarget(doc); setDocRejectReason(''); }}
+                            className="px-2 py-1 rounded-lg bg-red-600 text-white text-[10px] font-black"
+                          >
+                            Reject
+                          </button>
+                        </div>
+
+                        {docRejectTarget?.id === doc.id && (
+                          <div className="pt-1 space-y-1.5">
+                            <input
+                              type="text"
+                              value={docRejectReason}
+                              onChange={(e) => setDocRejectReason(e.target.value)}
+                              placeholder="Mandatory rejection reason..."
+                              className="w-full px-2 py-1.5 rounded-lg border border-red-300 text-[10px] bg-white"
+                            />
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setDocRejectTarget(null)}
+                                className="px-2 py-1 rounded bg-gray-200 text-[10px] font-bold"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!docRejectReason.trim()) return;
+                                  handleVerifySingleDocument(doc, 'rejected', docRejectReason.trim());
+                                }}
+                                className="px-2 py-1 rounded bg-red-600 text-white text-[10px] font-black"
+                              >
+                                Confirm Reject
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     ))}
                   </div>
                 )}

@@ -456,6 +456,28 @@ CREATE TABLE IF NOT EXISTS rider_tracking_history (
   recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS application_documents (
+  id TEXT PRIMARY KEY,
+  application_id TEXT NOT NULL,
+  user_id TEXT,
+  application_type TEXT NOT NULL,
+  document_category TEXT NOT NULL,
+  original_filename TEXT NOT NULL,
+  s3_key TEXT NOT NULL UNIQUE,
+  mime_type TEXT NOT NULL,
+  file_size INTEGER NOT NULL DEFAULT 0,
+  upload_status TEXT NOT NULL DEFAULT 'uploaded',
+  verification_status TEXT NOT NULL DEFAULT 'pending',
+  admin_remarks TEXT,
+  verified_by TEXT,
+  verified_at TIMESTAMPTZ,
+  verification_history JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_docs_app_id ON application_documents (application_id);
+
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,
   value JSONB NOT NULL DEFAULT '{}'::jsonb,

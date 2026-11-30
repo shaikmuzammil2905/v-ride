@@ -1,16 +1,46 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
-  Store, Bike, ArrowLeft, CheckCircle2, MapPin, Upload,
+  Store, Bike, ArrowLeft, CheckCircle2, MapPin,
   FileText, Building2, User, ShieldCheck, Search
 } from 'lucide-react';
-import { strictApiRequest, uploadMediaToS3, detectCurrentGpsWithAddress } from '../../services/api';
+import { strictApiRequest, detectCurrentGpsWithAddress } from '../../services/api';
+import DocumentUploadField from './DocumentUploadField';
 
 export const PartnerOnboarding = ({ onBackToLogin }) => {
   const [selectedType, setSelectedType] = useState(null); // null | 'restaurant' | 'rider' | 'track'
   const [submittedApp, setSubmittedApp] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [uploadingField, setUploadingField] = useState('');
   const [error, setError] = useState('');
+
+  const draftRestAppId = useMemo(
+    () => 'APP_RST_' + Math.random().toString(36).slice(2, 8).toUpperCase(),
+    []
+  );
+  const draftRiderAppId = useMemo(
+    () => 'APP_RDR_' + Math.random().toString(36).slice(2, 8).toUpperCase(),
+    []
+  );
+
+  // Uploaded document states (uploaded immediately to S3 on selection)
+  const [restDocs, setRestDocs] = useState({
+    ownerProfile: null,
+    restaurantLogo: null,
+    restaurantPhotos: [],
+    gstDoc: null,
+    businessDoc: null,
+    identityDoc: null,
+    bankProof: null
+  });
+
+  const [riderDocs, setRiderDocs] = useState({
+    profilePhoto: null,
+    vehiclePhoto: null,
+    identityDoc: null,
+    drivingLicence: null,
+    vehicleRc: null,
+    insurance: null,
+    bankProof: null
+  });
 
   // Track Application Status state
   const [trackQuery, setTrackQuery] = useState('');
@@ -113,28 +143,14 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
     });
   };
 
-  const handleFileUpload = async (formType, fieldNameKey, fieldUrlKey, file) => {
-    if (!file) return;
-    setError('');
-    setUploadingField(fieldNameKey);
-    const res = await uploadMediaToS3(file, `onboarding/${formType}`);
-    setUploadingField('');
-    if (!res?.success || !res?.data?.url) {
-      setError('Document upload was unsuccessful. Please select the document again.');
-      return;
-    }
-    const url = res.data.url;
-    if (formType === 'restaurant') {
-      setRestForm((p) => ({ ...p, [fieldNameKey]: file.name, [fieldUrlKey]: url }));
-    } else {
-      setRiderForm((p) => ({ ...p, [fieldNameKey]: file.name, [fieldUrlKey]: url }));
-    }
-  };
-
   const handleRestaurantSubmit = async (e) => {
     e.preventDefault();
     if (loading) return;
     setError('');
+    if (!restDocs.ownerProfile || !restDocs.restaurantLogo || !restDocs.businessDoc || !restDocs.identityDoc || !restDocs.bankProof) {
+      setError('Please upload all required documents (Owner Photo, Logo, Business Verification, Identity Document, and Bank Proof).');
+      return;
+    }
     if (!restForm.termsAccepted) {
       setError('Please accept the Terms & Conditions and commission agreement.');
       return;
@@ -142,7 +158,11 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
     setLoading(true);
     const res = await strictApiRequest('/onboarding/restaurant', {
       method: 'POST',
-      body: JSON.stringify(restForm),
+      body: JSON.stringify({
+        ...restForm,
+        draftApplicationId: draftRestAppId,
+        uploadedDocuments: restDocs
+      }),
       timeout: 15000
     });
     setLoading(false);
@@ -169,6 +189,10 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
     e.preventDefault();
     if (loading) return;
     setError('');
+    if (!riderDocs.profilePhoto || !riderDocs.identityDoc || !riderDocs.drivingLicence || !riderDocs.vehicleRc || !riderDocs.insurance || !riderDocs.bankProof) {
+      setError('Please upload all required rider documents (Profile Photo, Identity Document, Driving Licence, Vehicle RC, Insurance, and Bank Proof).');
+      return;
+    }
     if (!riderForm.termsAccepted) {
       setError('Please accept the Terms & Conditions to submit your application.');
       return;
@@ -176,7 +200,11 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
     setLoading(true);
     const res = await strictApiRequest('/onboarding/rider', {
       method: 'POST',
-      body: JSON.stringify(riderForm),
+      body: JSON.stringify({
+        ...riderForm,
+        draftApplicationId: draftRiderAppId,
+        uploadedDocuments: riderDocs
+      }),
       timeout: 15000
     });
     setLoading(false);
@@ -363,11 +391,16 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
             <input type="email" placeholder="Email Address *" required value={restForm.email} onChange={(e) => setRestForm({ ...restForm, email: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
           </div>
           <input type="password" placeholder="Create Login Password *" required minLength={6} value={restForm.password} onChange={(e) => setRestForm({ ...restForm, password: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
-          <label className="flex items-center justify-between px-3 py-2 rounded-xl border border-dashed bg-white cursor-pointer">
-            <span className="text-[11px] text-gray-600">{uploadingField === 'ownerPhotoName' ? 'Uploading...' : (restForm.ownerPhotoName || 'Upload Owner Profile Photo')}</span>
-            <Upload className="w-3.5 h-3.5 text-gray-500" />
-            <input type="file" accept="image/*" className="hidden" onChange={(e) => handleFileUpload('restaurant', 'ownerPhotoName', 'ownerPhotoUrl', e.target.files?.[0])} />
-          </label>
+          <DocumentUploadField
+            label="Owner Profile Photo"
+            required
+            applicationType="restaurant"
+            applicationId={draftRestAppId}
+            category="owner-profile"
+            accept="image/*"
+            value={restDocs.ownerProfile}
+            onChange={(val) => setRestDocs((p) => ({ ...p, ownerProfile: val }))}
+          />
         </div>
 
         {/* Section 2: Restaurant Information */}
@@ -395,11 +428,26 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
             <input type="text" placeholder="Close Time" value={restForm.closeTime} onChange={(e) => setRestForm({ ...restForm, closeTime: e.target.value })} className="px-2.5 py-2 rounded-xl border bg-white font-semibold" />
             <input type="number" placeholder="Prep (min)" value={restForm.prepTime} onChange={(e) => setRestForm({ ...restForm, prepTime: e.target.value })} className="px-2.5 py-2 rounded-xl border bg-white font-semibold" />
           </div>
-          <label className="flex items-center justify-between px-3 py-2 rounded-xl border border-dashed bg-white cursor-pointer">
-            <span className="text-[11px] text-gray-600">{uploadingField === 'restaurantLogoName' ? 'Uploading...' : (restForm.restaurantLogoName || 'Upload Restaurant Logo & Photos')}</span>
-            <Upload className="w-3.5 h-3.5 text-gray-500" />
-            <input type="file" accept="image/*" className="hidden" onChange={(e) => handleFileUpload('restaurant', 'restaurantLogoName', 'restaurantLogoUrl', e.target.files?.[0])} />
-          </label>
+          <DocumentUploadField
+            label="Restaurant Logo"
+            required
+            applicationType="restaurant"
+            applicationId={draftRestAppId}
+            category="restaurant-logo"
+            accept="image/*"
+            value={restDocs.restaurantLogo}
+            onChange={(val) => setRestDocs((p) => ({ ...p, restaurantLogo: val }))}
+          />
+          <DocumentUploadField
+            label="Restaurant Photos"
+            applicationType="restaurant"
+            applicationId={draftRestAppId}
+            category="restaurant-photos"
+            accept="image/*"
+            multiple
+            value={restDocs.restaurantPhotos}
+            onChange={(val) => setRestDocs((p) => ({ ...p, restaurantPhotos: val }))}
+          />
         </div>
 
         {/* Section 3: Documents & Business Verification */}
@@ -413,6 +461,32 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
             <input type="text" placeholder="GST Number (if applicable)" value={restForm.gstNumber} onChange={(e) => setRestForm({ ...restForm, gstNumber: e.target.value })} className="px-3 py-2 rounded-xl border bg-white font-semibold" />
             <input type="text" placeholder="Owner ID Proof (Aadhaar/ID) *" required value={restForm.ownerIdProof} onChange={(e) => setRestForm({ ...restForm, ownerIdProof: e.target.value })} className="px-3 py-2 rounded-xl border bg-white font-semibold" />
           </div>
+          <DocumentUploadField
+            label="Business Verification Document (FSSAI / Licence)"
+            required
+            applicationType="restaurant"
+            applicationId={draftRestAppId}
+            category="business-verification"
+            value={restDocs.businessDoc}
+            onChange={(val) => setRestDocs((p) => ({ ...p, businessDoc: val }))}
+          />
+          <DocumentUploadField
+            label="GST Document (if applicable)"
+            applicationType="restaurant"
+            applicationId={draftRestAppId}
+            category="gst-document"
+            value={restDocs.gstDoc}
+            onChange={(val) => setRestDocs((p) => ({ ...p, gstDoc: val }))}
+          />
+          <DocumentUploadField
+            label="Identity Document (PAN / Aadhaar)"
+            required
+            applicationType="restaurant"
+            applicationId={draftRestAppId}
+            category="identity-document"
+            value={restDocs.identityDoc}
+            onChange={(val) => setRestDocs((p) => ({ ...p, identityDoc: val }))}
+          />
         </div>
 
         {/* Section 4: Bank Account Details */}
@@ -426,11 +500,15 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
             <input type="text" placeholder="Account Number *" required value={restForm.accountNumber} onChange={(e) => setRestForm({ ...restForm, accountNumber: e.target.value })} className="px-3 py-2 rounded-xl border bg-white font-semibold" />
             <input type="text" placeholder="IFSC Code *" required value={restForm.ifscCode} onChange={(e) => setRestForm({ ...restForm, ifscCode: e.target.value })} className="px-3 py-2 rounded-xl border bg-white font-semibold" />
           </div>
-          <label className="flex items-center justify-between px-3 py-2 rounded-xl border border-dashed bg-white cursor-pointer">
-            <span className="text-[11px] text-gray-600">{uploadingField === 'bankProofName' ? 'Uploading...' : (restForm.bankProofName || 'Upload Cancelled Cheque / Bank Proof')}</span>
-            <Upload className="w-3.5 h-3.5 text-gray-500" />
-            <input type="file" className="hidden" onChange={(e) => handleFileUpload('restaurant', 'bankProofName', 'bankProofUrl', e.target.files?.[0])} />
-          </label>
+          <DocumentUploadField
+            label="Bank Proof / Cancelled Cheque"
+            required
+            applicationType="restaurant"
+            applicationId={draftRestAppId}
+            category="bank-proof"
+            value={restDocs.bankProof}
+            onChange={(val) => setRestDocs((p) => ({ ...p, bankProof: val }))}
+          />
         </div>
 
         {/* Section 5: Account Activation */}
@@ -479,11 +557,16 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
         </div>
         <input type="text" placeholder="Residential Address *" required value={riderForm.address} onChange={(e) => setRiderForm({ ...riderForm, address: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
         <input type="password" placeholder="Create Login Password *" required minLength={6} value={riderForm.password} onChange={(e) => setRiderForm({ ...riderForm, password: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
-        <label className="flex items-center justify-between px-3 py-2 rounded-xl border border-dashed bg-white cursor-pointer">
-          <span className="text-[11px] text-gray-600">{uploadingField === 'profilePhotoName' ? 'Uploading...' : (riderForm.profilePhotoName || 'Upload Profile Photograph')}</span>
-          <Upload className="w-3.5 h-3.5 text-gray-500" />
-          <input type="file" accept="image/*" className="hidden" onChange={(e) => handleFileUpload('rider', 'profilePhotoName', 'profilePhotoUrl', e.target.files?.[0])} />
-        </label>
+        <DocumentUploadField
+          label="Rider Profile Photo"
+          required
+          applicationType="rider"
+          applicationId={draftRiderAppId}
+          category="profile-photo"
+          accept="image/*"
+          value={riderDocs.profilePhoto}
+          onChange={(val) => setRiderDocs((p) => ({ ...p, profilePhoto: val }))}
+        />
       </div>
 
       {/* Section 2: Vehicle Information */}
@@ -499,11 +582,15 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
           <input type="text" placeholder="Vehicle Reg. No. *" required value={riderForm.vehicleNumber} onChange={(e) => setRiderForm({ ...riderForm, vehicleNumber: e.target.value })} className="px-3 py-2 rounded-xl border bg-white font-semibold" />
         </div>
         <input type="text" placeholder="Vehicle Model (e.g. Honda Activa 6G) *" required value={riderForm.vehicleModel} onChange={(e) => setRiderForm({ ...riderForm, vehicleModel: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
-        <label className="flex items-center justify-between px-3 py-2 rounded-xl border border-dashed bg-white cursor-pointer">
-          <span className="text-[11px] text-gray-600">{uploadingField === 'vehiclePhotoName' ? 'Uploading...' : (riderForm.vehiclePhotoName || 'Upload Vehicle Photograph')}</span>
-          <Upload className="w-3.5 h-3.5 text-gray-500" />
-          <input type="file" accept="image/*" className="hidden" onChange={(e) => handleFileUpload('rider', 'vehiclePhotoName', 'vehiclePhotoUrl', e.target.files?.[0])} />
-        </label>
+        <DocumentUploadField
+          label="Vehicle Photograph"
+          applicationType="rider"
+          applicationId={draftRiderAppId}
+          category="vehicle-photo"
+          accept="image/*"
+          value={riderDocs.vehiclePhoto}
+          onChange={(val) => setRiderDocs((p) => ({ ...p, vehiclePhoto: val }))}
+        />
       </div>
 
       {/* Section 3: Document Verification */}
@@ -518,6 +605,42 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
           <input type="text" placeholder="Vehicle RC *" required value={riderForm.rcNumber} onChange={(e) => setRiderForm({ ...riderForm, rcNumber: e.target.value })} className="px-2.5 py-2 rounded-xl border bg-white font-semibold" />
           <input type="text" placeholder="Insurance No. *" required value={riderForm.insuranceNumber} onChange={(e) => setRiderForm({ ...riderForm, insuranceNumber: e.target.value })} className="px-2.5 py-2 rounded-xl border bg-white font-semibold" />
         </div>
+        <DocumentUploadField
+          label="Identity Document (Aadhaar / PAN)"
+          required
+          applicationType="rider"
+          applicationId={draftRiderAppId}
+          category="identity-document"
+          value={riderDocs.identityDoc}
+          onChange={(val) => setRiderDocs((p) => ({ ...p, identityDoc: val }))}
+        />
+        <DocumentUploadField
+          label="Driving Licence"
+          required
+          applicationType="rider"
+          applicationId={draftRiderAppId}
+          category="driving-licence"
+          value={riderDocs.drivingLicence}
+          onChange={(val) => setRiderDocs((p) => ({ ...p, drivingLicence: val }))}
+        />
+        <DocumentUploadField
+          label="Vehicle Registration Certificate (RC)"
+          required
+          applicationType="rider"
+          applicationId={draftRiderAppId}
+          category="vehicle-rc"
+          value={riderDocs.vehicleRc}
+          onChange={(val) => setRiderDocs((p) => ({ ...p, vehicleRc: val }))}
+        />
+        <DocumentUploadField
+          label="Vehicle Insurance"
+          required
+          applicationType="rider"
+          applicationId={draftRiderAppId}
+          category="insurance"
+          value={riderDocs.insurance}
+          onChange={(val) => setRiderDocs((p) => ({ ...p, insurance: val }))}
+        />
       </div>
 
       {/* Section 4: Bank Account Details */}
@@ -531,6 +654,15 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
           <input type="text" placeholder="Account Number *" required value={riderForm.accountNumber} onChange={(e) => setRiderForm({ ...riderForm, accountNumber: e.target.value })} className="px-3 py-2 rounded-xl border bg-white font-semibold" />
           <input type="text" placeholder="IFSC Code *" required value={riderForm.ifscCode} onChange={(e) => setRiderForm({ ...riderForm, ifscCode: e.target.value })} className="px-3 py-2 rounded-xl border bg-white font-semibold" />
         </div>
+        <DocumentUploadField
+          label="Bank Proof / Cancelled Cheque"
+          required
+          applicationType="rider"
+          applicationId={draftRiderAppId}
+          category="bank-proof"
+          value={riderDocs.bankProof}
+          onChange={(val) => setRiderDocs((p) => ({ ...p, bankProof: val }))}
+        />
       </div>
 
       {/* Section 5: Service Preferences */}

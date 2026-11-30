@@ -49,7 +49,9 @@ export const onboardingController = {
       }
 
       const restId = 'RST_' + uuidv4().slice(0, 6).toUpperCase();
-      const appId = 'APP_RST_' + uuidv4().slice(0, 6).toUpperCase();
+      const appId = body.draftApplicationId && String(body.draftApplicationId).startsWith('APP_RST_')
+        ? String(body.draftApplicationId)
+        : 'APP_RST_' + uuidv4().slice(0, 6).toUpperCase();
       const cuisinesArr = Array.isArray(body.cuisines)
         ? body.cuisines
         : String(body.cuisines || 'Multi Cuisine').split(',').map((s) => s.trim()).filter(Boolean);
@@ -218,7 +220,9 @@ export const onboardingController = {
       }
 
       const riderId = 'RDR_' + uuidv4().slice(0, 6).toUpperCase();
-      const appId = 'APP_RDR_' + uuidv4().slice(0, 6).toUpperCase();
+      const appId = body.draftApplicationId && String(body.draftApplicationId).startsWith('APP_RDR_')
+        ? String(body.draftApplicationId)
+        : 'APP_RDR_' + uuidv4().slice(0, 6).toUpperCase();
       const services = Array.isArray(body.services) && body.services.length > 0
         ? body.services
         : ['Food Delivery', 'Parcel Delivery', 'Customer Pick & Drop'];

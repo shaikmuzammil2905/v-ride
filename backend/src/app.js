@@ -53,8 +53,11 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
-// Ensure DB schema is ready for API routes (especially on Vercel serverless cold starts)
+// Ensure DB schema is ready for API routes (allow /api/documents/presign & /api/health to run independently if needed)
 app.use('/api', async (req, res, next) => {
+  if (req.path === '/health' || req.path === '/documents/presign') {
+    return next();
+  }
   try {
     await ensureDbReady();
     return next();
