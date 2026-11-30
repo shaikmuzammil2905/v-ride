@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
 import { query, withTransaction } from '../config/db.js';
+import { readS3Store } from '../config/s3Store.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'vride_jwt_secure_key_2026_hyderabad';
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
@@ -11,10 +12,26 @@ const normalizePhone = (value) => {
   return digits.length >= 10 ? digits.slice(-10) : digits;
 };
 
-const findAccountByIdentifier = async (identifier) => {
+const findAccountByIdentifier = async (identifier, dbReady = true) => {
   const raw = String(identifier || '').trim();
   const lower = raw.toLowerCase();
   const phone10 = normalizePhone(raw);
+
+  if (!dbReady) {
+    const store = await readS3Store();
+    return (
+      store.authAccounts.find((acc) => {
+        if (acc.email && acc.email.toLowerCase() === lower) return true;
+        if (acc.username && acc.username.toLowerCase() === lower) return true;
+        if (Array.isArray(acc.alt_emails) && acc.alt_emails.some((e) => e.toLowerCase() === lower)) return true;
+        if (phone10.length === 10) {
+          if (normalizePhone(acc.phone) === phone10) return true;
+          if (Array.isArray(acc.alt_phones) && acc.alt_phones.some((p) => normalizePhone(p) === phone10)) return true;
+        }
+        return false;
+      }) || null
+    );
+  }
 
   const { rows } = await query(
     `SELECT * FROM auth_accounts
@@ -35,7 +52,7 @@ const findAccountByIdentifier = async (identifier) => {
   return rows[0] || null;
 };
 
-const sanitizeAccount = async (account) => {
+const sanitizeAccount = async (account, dbReady = true) => {
   if (!account) return null;
 
   const base = {
@@ -54,6 +71,20 @@ const sanitizeAccount = async (account) => {
     status: account.status || (account.active ? 'approved' : 'pending'),
     remarks: ''
   };
+
+  if (!dbReady) {
+    if ((account.role === 'rider' || account.role === 'vendor') && account.profile_id) {
+      const store = await readS3Store();
+      const app = store.onboardingApplications.find((a) => a.id === account.profile_id || a.targetId === account.profile_id);
+      if (app) {
+        base.applicationId = app.applicationId;
+        base.status = app.status || base.status;
+        base.remarks = app.remarks || '';
+        base.verificationHistory = app.verificationHistory || [];
+      }
+    }
+    return base;
+  }
 
   if ((account.role === 'rider' || account.role === 'vendor') && account.profile_id) {
     const { rows: appRows } = await query(
@@ -165,13 +196,19 @@ export const requireAuth = async (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
-    const { rows } = await query('SELECT * FROM auth_accounts WHERE id = $1 LIMIT 1', [decoded.accountId]);
-    const account = rows[0];
+    let account = null;
+    if (req.dbReady === false) {
+      const store = await readS3Store();
+      account = store.authAccounts.find((a) => a.id === decoded.accountId) || null;
+    } else {
+      const { rows } = await query('SELECT * FROM auth_accounts WHERE id = $1 LIMIT 1', [decoded.accountId]);
+      account = rows[0];
+    }
     if (!account) {
       return res.status(401).json({ success: false, message: 'Session expired or account not found.' });
     }
     req.authAccount = account;
-    req.authUser = await sanitizeAccount(account);
+    req.authUser = await sanitizeAccount(account, req.dbReady !== false);
     return next();
   } catch {
     return res.status(401).json({ success: false, message: 'Invalid or expired authentication token.' });
@@ -223,7 +260,7 @@ export const authSystemController = {
         return res.status(400).json({ success: false, message: 'Password is required.' });
       }
 
-      const account = await findAccountByIdentifier(identifier);
+      const account = await findAccountByIdentifier(identifier, req.dbReady !== false);
       if (!account) {
         return res.status(401).json({ success: false, message: 'No account found with this email, username, or mobile number.' });
       }
@@ -251,8 +288,10 @@ export const authSystemController = {
       }
 
       const token = issueToken(account);
-      const user = await sanitizeAccount(account);
-      await logAuthAudit(user, 'User Login', `${account.role} (${user.status}) via ${loginPortal || 'direct'}`);
+      const user = await sanitizeAccount(account, req.dbReady !== false);
+      if (req.dbReady !== false) {
+        await logAuthAudit(user, 'User Login', `${account.role} (${user.status}) via ${loginPortal || 'direct'}`);
+      }
 
       return res.json({ success: true, message: 'Login successful', token, user });
     } catch (err) {

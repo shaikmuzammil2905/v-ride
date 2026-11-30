@@ -53,26 +53,31 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
-// Ensure DB schema is ready for API routes (allow /api/health & /api/documents/* to handle S3 independently if DB is cold)
+// Attempt DB initialization; if DB is unavailable (e.g. RDS not yet configured), mark req.dbReady = false so S3 cloud store fallback can handle onboarding/auth/admin
 app.use('/api', async (req, res, next) => {
   if (req.path === '/health' || req.path.startsWith('/documents/')) {
+    req.dbReady = false;
+    try {
+      if (process.env.DATABASE_URL || process.env.PGHOST) {
+        await ensureDbReady();
+        req.dbReady = true;
+      }
+    } catch {
+      req.dbReady = false;
+    }
     return next();
   }
   try {
     await ensureDbReady();
+    req.dbReady = true;
     return next();
   } catch (err) {
-    console.error('[DB_INIT_ERROR]', {
+    req.dbReady = false;
+    console.warn('[DB_FALLBACK_ACTIVE]', {
       endpoint: req.originalUrl,
-      operation: 'db_init',
-      category: 'database_connection',
-      status: 503,
       detail: err.message
     });
-    return res.status(503).json({
-      success: false,
-      message: 'Service is temporarily unavailable. Please try again.'
-    });
+    return next();
   }
 });
 

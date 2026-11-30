@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { query } from '../config/db.js';
+import { readS3Store, writeS3Store } from '../config/s3Store.js';
 import {
   createPresignedPutUrl,
   createPresignedGetUrl,
@@ -141,21 +142,47 @@ export const documentUploadController = {
       ];
 
       let docRow = null;
-      try {
-        const { rows } = await query(
-          `INSERT INTO application_documents
-            (id, application_id, user_id, application_type, document_category, original_filename, s3_key, mime_type, file_size, upload_status, verification_status, verification_history)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'uploaded','pending',$10::jsonb)
-           ON CONFLICT (s3_key) DO UPDATE SET
-             original_filename = EXCLUDED.original_filename,
-             file_size = EXCLUDED.file_size,
-             updated_at = NOW()
-           RETURNING *`,
-          [docId, applicationId, userId, cleanAppType, category, originalFilename, s3Key, cleanMime, cleanSize, JSON.stringify(history)]
-        );
-        docRow = rows[0];
-      } catch (dbErr) {
-        console.warn(`[${errorId}] DB metadata save skipped (DB unavailable):`, dbErr.message);
+      if (req.dbReady) {
+        try {
+          const { rows } = await query(
+            `INSERT INTO application_documents
+              (id, application_id, user_id, application_type, document_category, original_filename, s3_key, mime_type, file_size, upload_status, verification_status, verification_history)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'uploaded','pending',$10::jsonb)
+             ON CONFLICT (s3_key) DO UPDATE SET
+               original_filename = EXCLUDED.original_filename,
+               file_size = EXCLUDED.file_size,
+               updated_at = NOW()
+             RETURNING *`,
+            [docId, applicationId, userId, cleanAppType, category, originalFilename, s3Key, cleanMime, cleanSize, JSON.stringify(history)]
+          );
+          docRow = rows[0];
+        } catch (dbErr) {
+          console.warn(`[${errorId}] DB metadata save skipped:`, dbErr.message);
+        }
+      } else {
+        try {
+          const store = await readS3Store();
+          store.applicationDocuments = store.applicationDocuments.filter((d) => d.s3Key !== s3Key);
+          store.applicationDocuments.push({
+            id: docId,
+            applicationId,
+            userId,
+            applicationType: cleanAppType,
+            category,
+            originalFilename,
+            s3Key,
+            mimeType: cleanMime,
+            fileSize: cleanSize,
+            uploadStatus: 'uploaded',
+            verificationStatus: 'pending',
+            adminRemarks: '',
+            verificationHistory: history,
+            createdAt: new Date().toISOString()
+          });
+          await writeS3Store(store);
+        } catch (s3Err) {
+          console.warn(`[${errorId}] S3 store doc save warning:`, s3Err.message);
+        }
       }
 
       return res.json({
@@ -219,16 +246,41 @@ export const documentUploadController = {
       const cleanAppType = applicationType === 'rider' ? 'rider' : 'restaurant';
       const history = [{ status: 'pending', action: 'Document Uploaded', timestamp: new Date().toISOString() }];
 
-      try {
-        await query(
-          `INSERT INTO application_documents
-            (id, application_id, application_type, document_category, original_filename, s3_key, mime_type, file_size, upload_status, verification_status, verification_history)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'uploaded','pending',$9::jsonb)
-           ON CONFLICT (s3_key) DO NOTHING`,
-          [docId, cleanAppId, cleanAppType, cleanCategory, req.file.originalname, uploaded.key, mime, req.file.size, JSON.stringify(history)]
-        );
-      } catch (dbErr) {
-        console.warn(`[${errorId}] DB metadata save skipped (DB unavailable):`, dbErr.message);
+      if (req.dbReady) {
+        try {
+          await query(
+            `INSERT INTO application_documents
+              (id, application_id, application_type, document_category, original_filename, s3_key, mime_type, file_size, upload_status, verification_status, verification_history)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'uploaded','pending',$9::jsonb)
+             ON CONFLICT (s3_key) DO NOTHING`,
+            [docId, cleanAppId, cleanAppType, cleanCategory, req.file.originalname, uploaded.key, mime, req.file.size, JSON.stringify(history)]
+          );
+        } catch (dbErr) {
+          console.warn(`[${errorId}] DB metadata save skipped:`, dbErr.message);
+        }
+      } else {
+        try {
+          const store = await readS3Store();
+          store.applicationDocuments = store.applicationDocuments.filter((d) => d.s3Key !== uploaded.key);
+          store.applicationDocuments.push({
+            id: docId,
+            applicationId: cleanAppId,
+            applicationType: cleanAppType,
+            category: cleanCategory,
+            originalFilename: req.file.originalname,
+            s3Key: uploaded.key,
+            mimeType: mime,
+            fileSize: req.file.size,
+            uploadStatus: 'uploaded',
+            verificationStatus: 'pending',
+            adminRemarks: '',
+            verificationHistory: history,
+            createdAt: new Date().toISOString()
+          });
+          await writeS3Store(store);
+        } catch (s3Err) {
+          console.warn(`[${errorId}] S3 store relay doc save warning:`, s3Err.message);
+        }
       }
 
       return res.json({
@@ -288,43 +340,51 @@ export const documentUploadController = {
   listApplicationDocumentsForAdmin: async (req, res) => {
     try {
       const { appId } = req.params;
-      const { rows } = await query(
-        `SELECT * FROM application_documents
-         WHERE application_id = $1
-            OR application_id IN (SELECT id FROM onboarding_applications WHERE target_id = $1)
-         ORDER BY created_at ASC`,
-        [appId]
-      );
+      let rawDocs = [];
+
+      if (req.dbReady) {
+        const { rows } = await query(
+          `SELECT * FROM application_documents
+           WHERE application_id = $1
+              OR application_id IN (SELECT id FROM onboarding_applications WHERE target_id = $1)
+           ORDER BY created_at ASC`,
+          [appId]
+        );
+        rawDocs = rows.map((d) => ({
+          id: d.id,
+          applicationId: d.application_id,
+          applicationType: d.application_type,
+          category: d.document_category,
+          originalFilename: d.original_filename,
+          s3Key: d.s3_key,
+          mimeType: d.mime_type,
+          fileSize: d.file_size,
+          uploadStatus: d.upload_status,
+          verificationStatus: d.verification_status,
+          adminRemarks: d.admin_remarks || '',
+          verifiedBy: d.verified_by || '',
+          verifiedAt: d.verified_at,
+          verificationHistory: d.verification_history || [],
+          createdAt: d.created_at
+        }));
+      } else {
+        const store = await readS3Store();
+        const linkedApp = store.onboardingApplications.find((a) => a.id === appId || a.targetId === appId || a.applicationId === appId);
+        const matchIds = new Set([appId, linkedApp?.applicationId, linkedApp?.id].filter(Boolean));
+        rawDocs = store.applicationDocuments.filter((d) => matchIds.has(d.applicationId));
+      }
 
       const documents = await Promise.all(
-        rows.map(async (d) => {
+        rawDocs.map(async (d) => {
           let viewUrl = '';
           let downloadUrl = '';
           try {
-            viewUrl = await createPresignedGetUrl(d.s3_key, 300);
-            downloadUrl = await createPresignedGetUrl(d.s3_key, 300, d.original_filename);
+            viewUrl = await createPresignedGetUrl(d.s3Key, 300);
+            downloadUrl = await createPresignedGetUrl(d.s3Key, 300, d.originalFilename);
           } catch {
             // ignore signing error per item
           }
-          return {
-            id: d.id,
-            applicationId: d.application_id,
-            applicationType: d.application_type,
-            category: d.document_category,
-            originalFilename: d.original_filename,
-            s3Key: d.s3_key,
-            mimeType: d.mime_type,
-            fileSize: d.file_size,
-            uploadStatus: d.upload_status,
-            verificationStatus: d.verification_status,
-            adminRemarks: d.admin_remarks || '',
-            verifiedBy: d.verified_by || '',
-            verifiedAt: d.verified_at,
-            verificationHistory: d.verification_history || [],
-            createdAt: d.created_at,
-            viewUrl,
-            downloadUrl
-          };
+          return { ...d, viewUrl, downloadUrl };
         })
       );
 
@@ -362,11 +422,41 @@ export const documentUploadController = {
         return res.status(400).json({ success: false, message: 'A reason is required when rejecting a document.' });
       }
 
+      const adminName = req.authUser?.name || 'Admin';
+
+      if (!req.dbReady) {
+        const store = await readS3Store();
+        const idx = store.applicationDocuments.findIndex((d) => d.id === docId);
+        if (idx === -1) return res.status(404).json({ success: false, message: 'Document not found.' });
+        const prevHist = Array.isArray(store.applicationDocuments[idx].verificationHistory)
+          ? store.applicationDocuments[idx].verificationHistory
+          : [];
+        const nextHist = [
+          {
+            status,
+            action: status === 'verified' ? 'Document Verified' : status === 'rejected' ? 'Document Rejected' : 'Reset to Pending',
+            actor: adminName,
+            remarks: String(remarks).trim(),
+            timestamp: new Date().toISOString()
+          },
+          ...prevHist
+        ];
+        store.applicationDocuments[idx] = {
+          ...store.applicationDocuments[idx],
+          verificationStatus: status,
+          adminRemarks: String(remarks).trim(),
+          verifiedBy: adminName,
+          verifiedAt: new Date().toISOString(),
+          verificationHistory: nextHist
+        };
+        await writeS3Store(store);
+        return res.json({ success: true, data: store.applicationDocuments[idx] });
+      }
+
       const { rows: existingRows } = await query('SELECT * FROM application_documents WHERE id = $1 LIMIT 1', [docId]);
       const existing = existingRows[0];
       if (!existing) return res.status(404).json({ success: false, message: 'Document not found.' });
 
-      const adminName = req.authUser?.name || 'Admin';
       const prevHist = Array.isArray(existing.verification_history) ? existing.verification_history : [];
       const nextHist = [
         {

@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { v4 as uuidv4 } from 'uuid';
 import { query, withTransaction } from '../config/db.js';
+import { readS3Store, writeS3Store } from '../config/s3Store.js';
 
 const normalizePhone10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
 
@@ -34,20 +35,6 @@ export const onboardingController = {
         return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit mobile number.' });
       }
 
-      const { rows: dupAuth } = await query(
-        `SELECT id FROM auth_accounts
-         WHERE LOWER(email) = $1
-            OR RIGHT(REGEXP_REPLACE(COALESCE(phone,''), '\\D', '', 'g'), 10) = $2
-         LIMIT 1`,
-        [cleanEmail, phone10]
-      );
-      if (dupAuth.length > 0) {
-        return res.status(409).json({
-          success: false,
-          message: 'An account with this email or mobile number is already registered.'
-        });
-      }
-
       const restId = 'RST_' + uuidv4().slice(0, 6).toUpperCase();
       const appId = body.draftApplicationId && String(body.draftApplicationId).startsWith('APP_RST_')
         ? String(body.draftApplicationId)
@@ -64,12 +51,7 @@ export const onboardingController = {
         pan: body.panNumber || 'Pending',
         gst: body.gstNumber || 'N/A',
         ownerIdProof: body.ownerIdProof || 'Submitted',
-        ownerPhotoUrl: body.ownerPhotoUrl || '',
-        ownerPhotoName: body.ownerPhotoName || '',
-        restaurantLogoUrl: body.restaurantLogoUrl || '',
-        restaurantLogoName: body.restaurantLogoName || '',
-        bankProofUrl: body.bankProofUrl || '',
-        bankProofName: body.bankProofName || ''
+        uploadedDocuments: body.uploadedDocuments || {}
       };
       const docs = [
         `FSSAI: ${body.fssaiNumber || 'Submitted'}`,
@@ -95,69 +77,158 @@ export const onboardingController = {
           timestamp: new Date().toISOString()
         }
       ];
+      const passwordHash = bcrypt.hashSync(String(body.password), 10);
 
-      const restaurantRecord = await withTransaction(async (client) => {
-        const { rows } = await client.query(
-          `INSERT INTO restaurants
-            (id, application_id, name, owner, phone, email, restaurant_type, cuisine, cuisines, address, area, city, gps, operating_hours, prep_time, documents, docs, bank_details, is_open, rating, applied_on, status)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13::jsonb,$14,$15,$16::jsonb,$17::jsonb,$18::jsonb,FALSE,4.5,$19,'pending')
-           RETURNING *`,
-          [
-            restId, appId, body.restaurantName, body.ownerName, body.mobile, cleanEmail,
-            body.restaurantType || 'Both', cuisineStr, JSON.stringify(cuisinesArr),
-            body.address, area, body.city || 'Hyderabad', JSON.stringify(gps),
-            operatingHours, prepTime, JSON.stringify(documents), JSON.stringify(docs),
-            JSON.stringify(bankDetails), appliedOn
-          ]
+      if (req.dbReady) {
+        const { rows: dupAuth } = await query(
+          `SELECT id FROM auth_accounts
+           WHERE LOWER(email) = $1
+              OR RIGHT(REGEXP_REPLACE(COALESCE(phone,''), '\\D', '', 'g'), 10) = $2
+           LIMIT 1`,
+          [cleanEmail, phone10]
         );
+        if (dupAuth.length > 0) {
+          return res.status(409).json({
+            success: false,
+            message: 'An account with this email or mobile number is already registered.'
+          });
+        }
 
-        const payloadObj = {
-          ...rows[0],
-          type: 'restaurant',
-          restaurantType: body.restaurantType || 'Both',
-          operatingHours,
-          prepTime,
-          documents,
-          docs,
-          bankDetails,
-          appliedOn,
-          gps
-        };
+        const restaurantRecord = await withTransaction(async (client) => {
+          const { rows } = await client.query(
+            `INSERT INTO restaurants
+              (id, application_id, name, owner, phone, email, restaurant_type, cuisine, cuisines, address, area, city, gps, operating_hours, prep_time, documents, docs, bank_details, is_open, rating, applied_on, status)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13::jsonb,$14,$15,$16::jsonb,$17::jsonb,$18::jsonb,FALSE,4.5,$19,'pending')
+             RETURNING *`,
+            [
+              restId, appId, body.restaurantName, body.ownerName, body.mobile, cleanEmail,
+              body.restaurantType || 'Both', cuisineStr, JSON.stringify(cuisinesArr),
+              body.address, area, body.city || 'Hyderabad', JSON.stringify(gps),
+              operatingHours, prepTime, JSON.stringify(documents), JSON.stringify(docs),
+              JSON.stringify(bankDetails), appliedOn
+            ]
+          );
 
-        await client.query(
-          `INSERT INTO onboarding_applications (id, target_id, type, name, owner, phone, email, status, verification_history, payload)
-           VALUES ($1,$2,'restaurant',$3,$4,$5,$6,'pending',$7::jsonb,$8::jsonb)`,
-          [appId, restId, body.restaurantName, body.ownerName, body.mobile, cleanEmail, JSON.stringify(initialHistory), JSON.stringify(payloadObj)]
-        );
+          const payloadObj = {
+            ...rows[0],
+            type: 'restaurant',
+            restaurantType: body.restaurantType || 'Both',
+            operatingHours,
+            prepTime,
+            documents,
+            docs,
+            bankDetails,
+            appliedOn,
+            gps
+          };
 
-        await client.query(
-          `INSERT INTO auth_accounts (id, profile_id, restaurant_id, name, username, email, phone, role, password_hash, active, status)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,'vendor',$8,FALSE,'pending')`,
-          [
-            'auth_' + uuidv4().slice(0, 8), restId, restId, body.restaurantName,
-            cleanEmail.split('@')[0], cleanEmail, body.mobile,
-            bcrypt.hashSync(String(body.password), 10)
-          ]
-        );
+          await client.query(
+            `INSERT INTO onboarding_applications (id, target_id, type, name, owner, phone, email, status, verification_history, payload)
+             VALUES ($1,$2,'restaurant',$3,$4,$5,$6,'pending',$7::jsonb,$8::jsonb)`,
+            [appId, restId, body.restaurantName, body.ownerName, body.mobile, cleanEmail, JSON.stringify(initialHistory), JSON.stringify(payloadObj)]
+          );
 
-        await client.query(
-          `INSERT INTO notifications (id, title, message, target_role)
-           VALUES ($1, $2, $3, 'admin')`,
-          [
-            'ntf_' + uuidv4().slice(0, 8),
-            'New Restaurant Application',
-            `${body.restaurantName} (${appId}) submitted by ${body.ownerName} for verification.`
-          ]
-        );
+          await client.query(
+            `INSERT INTO auth_accounts (id, profile_id, restaurant_id, name, username, email, phone, role, password_hash, active, status)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,'vendor',$8,FALSE,'pending')`,
+            [
+              'auth_' + uuidv4().slice(0, 8), restId, restId, body.restaurantName,
+              cleanEmail.split('@')[0], cleanEmail, body.mobile, passwordHash
+            ]
+          );
 
-        return payloadObj;
+          await client.query(
+            `INSERT INTO notifications (id, title, message, target_role)
+             VALUES ($1, $2, $3, 'admin')`,
+            [
+              'ntf_' + uuidv4().slice(0, 8),
+              'New Restaurant Application',
+              `${body.restaurantName} (${appId}) submitted by ${body.ownerName} for verification.`
+            ]
+          );
+
+          return payloadObj;
+        });
+
+        return res.status(201).json({
+          success: true,
+          message: 'Your restaurant registration has been submitted successfully. Your application is awaiting admin approval.',
+          applicationId: appId,
+          data: restaurantRecord
+        });
+      }
+
+      // Cloud S3 Store fallback when PostgreSQL RDS is not connected
+      const store = await readS3Store();
+      const dup = store.authAccounts.find(
+        (a) => a.email?.toLowerCase() === cleanEmail || normalizePhone10(a.phone) === phone10
+      );
+      if (dup) {
+        return res.status(409).json({
+          success: false,
+          message: 'An account with this email or mobile number is already registered.'
+        });
+      }
+
+      const appRecord = {
+        id: restId,
+        targetId: restId,
+        applicationId: appId,
+        type: 'restaurant',
+        name: body.restaurantName,
+        owner: body.ownerName,
+        phone: body.mobile,
+        email: cleanEmail,
+        restaurantType: body.restaurantType || 'Both',
+        cuisine: cuisineStr,
+        cuisines: cuisinesArr,
+        address: body.address,
+        area,
+        city: body.city || 'Hyderabad',
+        gps,
+        operatingHours,
+        prepTime,
+        documents,
+        docs,
+        bankDetails,
+        appliedOn,
+        status: 'pending',
+        remarks: '',
+        verificationHistory: initialHistory,
+        createdAt: new Date().toISOString()
+      };
+
+      store.onboardingApplications.unshift(appRecord);
+      store.authAccounts.unshift({
+        id: 'auth_' + uuidv4().slice(0, 8),
+        profile_id: restId,
+        restaurant_id: restId,
+        name: body.restaurantName,
+        username: cleanEmail.split('@')[0],
+        email: cleanEmail,
+        alt_emails: [],
+        phone: body.mobile,
+        alt_phones: [],
+        role: 'vendor',
+        city: body.city || 'Hyderabad',
+        password_hash: passwordHash,
+        active: false,
+        status: 'pending'
       });
+      store.notifications.unshift({
+        id: 'ntf_' + uuidv4().slice(0, 8),
+        title: 'New Restaurant Application',
+        message: `${body.restaurantName} (${appId}) submitted by ${body.ownerName} for verification.`,
+        target_role: 'admin',
+        createdAt: new Date().toISOString()
+      });
+      await writeS3Store(store);
 
       return res.status(201).json({
         success: true,
-        message: 'Restaurant onboarding application submitted for Admin approval.',
+        message: 'Your restaurant registration has been submitted successfully. Your application is awaiting admin approval.',
         applicationId: appId,
-        data: restaurantRecord
+        data: appRecord
       });
     } catch (err) {
       const errorId = 'ERR_' + uuidv4().slice(0, 8).toUpperCase();
@@ -205,20 +276,6 @@ export const onboardingController = {
         return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit mobile number.' });
       }
 
-      const { rows: dupAuth } = await query(
-        `SELECT id FROM auth_accounts
-         WHERE LOWER(email) = $1
-            OR RIGHT(REGEXP_REPLACE(COALESCE(phone,''), '\\D', '', 'g'), 10) = $2
-         LIMIT 1`,
-        [cleanEmail, phone10]
-      );
-      if (dupAuth.length > 0) {
-        return res.status(409).json({
-          success: false,
-          message: 'An account with this email or mobile number is already registered.'
-        });
-      }
-
       const riderId = 'RDR_' + uuidv4().slice(0, 6).toUpperCase();
       const appId = body.draftApplicationId && String(body.draftApplicationId).startsWith('APP_RDR_')
         ? String(body.draftApplicationId)
@@ -232,12 +289,7 @@ export const onboardingController = {
         drivingLicense: body.drivingLicenseNumber || 'Submitted',
         vehicleRC: body.rcNumber || body.vehicleNumber,
         insurance: body.insuranceNumber || 'Submitted',
-        profilePhotoUrl: body.profilePhotoUrl || '',
-        profilePhotoName: body.profilePhotoName || '',
-        vehiclePhotoUrl: body.vehiclePhotoUrl || '',
-        vehiclePhotoName: body.vehiclePhotoName || '',
-        bankProofUrl: body.bankProofUrl || '',
-        bankProofName: body.bankProofName || ''
+        uploadedDocuments: body.uploadedDocuments || {}
       };
       const docs = [
         `Driving Licence: ${body.drivingLicenseNumber || 'Submitted'}`,
@@ -264,71 +316,162 @@ export const onboardingController = {
           timestamp: new Date().toISOString()
         }
       ];
+      const passwordHash = bcrypt.hashSync(String(body.password), 10);
 
-      const riderRecord = await withTransaction(async (client) => {
-        const { rows } = await client.query(
-          `INSERT INTO partners
-            (id, application_id, name, phone, email, dob, address, emergency_contact, city, vehicle_type, vehicle_model, vehicle_number, services, preferred_location, availability, gps, documents, bank_details, is_online, status)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16::jsonb,$17::jsonb,$18::jsonb,FALSE,'pending')
-           RETURNING *`,
-          [
-            riderId, appId, body.fullName, body.mobile, cleanEmail,
-            body.dob || '', body.address || '', body.emergencyContact || '',
-            body.city || 'Hyderabad', vehicleTypeLower, body.vehicleModel || '',
-            body.vehicleNumber, JSON.stringify(services),
-            body.preferredLocation || 'Miyapur, Hyderabad', body.availability || 'Full-time',
-            JSON.stringify(gps), JSON.stringify(documents), JSON.stringify(bankDetails)
-          ]
+      if (req.dbReady) {
+        const { rows: dupAuth } = await query(
+          `SELECT id FROM auth_accounts
+           WHERE LOWER(email) = $1
+              OR RIGHT(REGEXP_REPLACE(COALESCE(phone,''), '\\D', '', 'g'), 10) = $2
+           LIMIT 1`,
+          [cleanEmail, phone10]
         );
+        if (dupAuth.length > 0) {
+          return res.status(409).json({
+            success: false,
+            message: 'An account with this email or mobile number is already registered.'
+          });
+        }
 
-        const payloadObj = {
-          ...rows[0],
-          type: 'rider',
-          vehicle: body.vehicleType || 'Bike',
-          vehicleNo: body.vehicleNumber,
-          vehicleModel: body.vehicleModel || '',
-          services,
-          docs,
-          documents,
-          bankDetails,
-          appliedOn,
-          gps
-        };
+        const riderRecord = await withTransaction(async (client) => {
+          const { rows } = await client.query(
+            `INSERT INTO partners
+              (id, application_id, name, phone, email, dob, address, emergency_contact, city, vehicle_type, vehicle_model, vehicle_number, services, preferred_location, availability, gps, documents, bank_details, is_online, status)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16::jsonb,$17::jsonb,$18::jsonb,FALSE,'pending')
+             RETURNING *`,
+            [
+              riderId, appId, body.fullName, body.mobile, cleanEmail,
+              body.dob || '', body.address || '', body.emergencyContact || '',
+              body.city || 'Hyderabad', vehicleTypeLower, body.vehicleModel || '',
+              body.vehicleNumber, JSON.stringify(services),
+              body.preferredLocation || 'Miyapur, Hyderabad', body.availability || 'Full-time',
+              JSON.stringify(gps), JSON.stringify(documents), JSON.stringify(bankDetails)
+            ]
+          );
 
-        await client.query(
-          `INSERT INTO onboarding_applications (id, target_id, type, name, phone, email, status, verification_history, payload)
-           VALUES ($1,$2,'rider',$3,$4,$5,'pending',$6::jsonb,$7::jsonb)`,
-          [appId, riderId, body.fullName, body.mobile, cleanEmail, JSON.stringify(initialHistory), JSON.stringify(payloadObj)]
-        );
+          const payloadObj = {
+            ...rows[0],
+            type: 'rider',
+            vehicle: body.vehicleType || 'Bike',
+            vehicleNo: body.vehicleNumber,
+            vehicleModel: body.vehicleModel || '',
+            services,
+            docs,
+            documents,
+            bankDetails,
+            appliedOn,
+            gps
+          };
 
-        await client.query(
-          `INSERT INTO auth_accounts (id, profile_id, name, username, email, phone, role, vehicle_type, password_hash, active, status)
-           VALUES ($1,$2,$3,$4,$5,$6,'rider',$7,$8,FALSE,'pending')`,
-          [
-            'auth_' + uuidv4().slice(0, 8), riderId, body.fullName,
-            cleanEmail.split('@')[0], cleanEmail, body.mobile, vehicleTypeLower,
-            bcrypt.hashSync(String(body.password), 10)
-          ]
-        );
+          await client.query(
+            `INSERT INTO onboarding_applications (id, target_id, type, name, phone, email, status, verification_history, payload)
+             VALUES ($1,$2,'rider',$3,$4,$5,'pending',$6::jsonb,$7::jsonb)`,
+            [appId, riderId, body.fullName, body.mobile, cleanEmail, JSON.stringify(initialHistory), JSON.stringify(payloadObj)]
+          );
 
-        await client.query(
-          `INSERT INTO notifications (id, title, message, target_role)
-           VALUES ($1, $2, $3, 'admin')`,
-          [
-            'ntf_' + uuidv4().slice(0, 8),
-            'New Rider Application',
-            `${body.fullName} (${appId} · ${body.vehicleType || 'Bike'}) submitted for verification.`
-          ]
-        );
+          await client.query(
+            `INSERT INTO auth_accounts (id, profile_id, name, username, email, phone, role, vehicle_type, password_hash, active, status)
+             VALUES ($1,$2,$3,$4,$5,$6,'rider',$7,$8,FALSE,'pending')`,
+            [
+              'auth_' + uuidv4().slice(0, 8), riderId, body.fullName,
+              cleanEmail.split('@')[0], cleanEmail, body.mobile, vehicleTypeLower, passwordHash
+            ]
+          );
 
-        return payloadObj;
+          await client.query(
+            `INSERT INTO notifications (id, title, message, target_role)
+             VALUES ($1, $2, $3, 'admin')`,
+            [
+              'ntf_' + uuidv4().slice(0, 8),
+              'New Rider Application',
+              `${body.fullName} (${appId} · ${body.vehicleType || 'Bike'}) submitted for verification.`
+            ]
+          );
+
+          return payloadObj;
+        });
+
+        return res.status(201).json({
+          success: true,
+          message: 'Your rider registration has been submitted successfully. Your application is awaiting admin verification.',
+          applicationId: appId,
+          data: riderRecord
+        });
+      }
+
+      // Cloud S3 Store fallback when PostgreSQL RDS is not connected
+      const store = await readS3Store();
+      const dup = store.authAccounts.find(
+        (a) => a.email?.toLowerCase() === cleanEmail || normalizePhone10(a.phone) === phone10
+      );
+      if (dup) {
+        return res.status(409).json({
+          success: false,
+          message: 'An account with this email or mobile number is already registered.'
+        });
+      }
+
+      const appRecord = {
+        id: riderId,
+        targetId: riderId,
+        applicationId: appId,
+        type: 'rider',
+        name: body.fullName,
+        phone: body.mobile,
+        email: cleanEmail,
+        dob: body.dob || '',
+        address: body.address || '',
+        emergencyContact: body.emergencyContact || '',
+        city: body.city || 'Hyderabad',
+        vehicle: body.vehicleType || 'Bike',
+        vehicleType: vehicleTypeLower,
+        vehicleNo: body.vehicleNumber,
+        vehicleModel: body.vehicleModel || '',
+        services,
+        preferredLocation: body.preferredLocation || 'Miyapur, Hyderabad',
+        availability: body.availability || 'Full-time',
+        gps,
+        documents,
+        docs,
+        bankDetails,
+        appliedOn,
+        status: 'pending',
+        remarks: '',
+        verificationHistory: initialHistory,
+        createdAt: new Date().toISOString()
+      };
+
+      store.onboardingApplications.unshift(appRecord);
+      store.authAccounts.unshift({
+        id: 'auth_' + uuidv4().slice(0, 8),
+        profile_id: riderId,
+        name: body.fullName,
+        username: cleanEmail.split('@')[0],
+        email: cleanEmail,
+        alt_emails: [],
+        phone: body.mobile,
+        alt_phones: [],
+        role: 'rider',
+        city: body.city || 'Hyderabad',
+        vehicle_type: vehicleTypeLower,
+        password_hash: passwordHash,
+        active: false,
+        status: 'pending'
       });
+      store.notifications.unshift({
+        id: 'ntf_' + uuidv4().slice(0, 8),
+        title: 'New Rider Application',
+        message: `${body.fullName} (${appId} · ${body.vehicleType || 'Bike'}) submitted for verification.`,
+        target_role: 'admin',
+        createdAt: new Date().toISOString()
+      });
+      await writeS3Store(store);
 
       return res.status(201).json({
         success: true,
-        message: 'Rider onboarding application submitted for Admin verification.',
+        message: 'Your rider registration has been submitted successfully. Your application is awaiting admin verification.',
         applicationId: appId,
-        data: riderRecord
+        data: appRecord
       });
     } catch (err) {
       const errorId = 'ERR_' + uuidv4().slice(0, 8).toUpperCase();
@@ -352,36 +495,50 @@ export const onboardingController = {
     try {
       const q = String(req.query.identifier || '').trim().toLowerCase();
       if (!q) return res.status(400).json({ success: false, message: 'Application ID, email, or mobile is required.' });
-
       const digits = q.replace(/\D/g, '');
-      const { rows } = await query(
-        `SELECT * FROM onboarding_applications
-         WHERE LOWER(id) = $1
-            OR LOWER(target_id) = $1
-            OR LOWER(email) = $1
-            OR ($2 <> '' AND RIGHT(REGEXP_REPLACE(COALESCE(phone,''), '\\D', '', 'g'), 10) = RIGHT($2, 10))
-         ORDER BY created_at DESC LIMIT 1`,
-        [q, digits]
-      );
 
-      if (!rows[0]) {
+      if (req.dbReady) {
+        const { rows } = await query(
+          `SELECT * FROM onboarding_applications
+           WHERE LOWER(id) = $1
+              OR LOWER(target_id) = $1
+              OR LOWER(email) = $1
+              OR ($2 <> '' AND RIGHT(REGEXP_REPLACE(COALESCE(phone,''), '\\D', '', 'g'), 10) = RIGHT($2, 10))
+           ORDER BY created_at DESC LIMIT 1`,
+          [q, digits]
+        );
+        if (!rows[0]) {
+          return res.status(404).json({ success: false, message: 'No onboarding application found.' });
+        }
+        const r = rows[0];
+        return res.json({
+          success: true,
+          data: {
+            ...(r.payload || {}),
+            id: r.target_id,
+            applicationId: r.id,
+            type: r.type,
+            status: r.status,
+            remarks: r.remarks,
+            verificationHistory: r.verification_history || [],
+            createdAt: r.created_at,
+            updatedAt: r.updated_at
+          }
+        });
+      }
+
+      const store = await readS3Store();
+      const match = store.onboardingApplications.find(
+        (a) =>
+          a.applicationId?.toLowerCase() === q ||
+          a.id?.toLowerCase() === q ||
+          a.email?.toLowerCase() === q ||
+          (digits && normalizePhone10(a.phone) === digits.slice(-10))
+      );
+      if (!match) {
         return res.status(404).json({ success: false, message: 'No onboarding application found.' });
       }
-      const r = rows[0];
-      return res.json({
-        success: true,
-        data: {
-          ...(r.payload || {}),
-          id: r.target_id,
-          applicationId: r.id,
-          type: r.type,
-          status: r.status,
-          remarks: r.remarks,
-          verificationHistory: r.verification_history || [],
-          createdAt: r.created_at,
-          updatedAt: r.updated_at
-        }
-      });
+      return res.json({ success: true, data: match });
     } catch (err) {
       console.error('Track onboarding status error:', err);
       return res.status(500).json({ success: false, message: 'Failed to fetch application status.' });
@@ -391,24 +548,37 @@ export const onboardingController = {
   // GET /api/admin/onboarding
   listAllForAdmin: async (req, res) => {
     try {
-      const { rows } = await query('SELECT * FROM onboarding_applications ORDER BY created_at DESC');
-      const normalize = (r) => ({
-        ...(r.payload || {}),
-        id: r.target_id,
-        applicationId: r.id,
-        type: r.type,
-        name: r.name,
-        owner: r.owner,
-        phone: r.phone,
-        email: r.email,
-        status: r.status,
-        remarks: r.remarks || '',
-        adminId: r.admin_id || '',
-        verificationHistory: r.verification_history || [],
-        createdAt: r.created_at,
-        updatedAt: r.updated_at
-      });
-      const all = rows.map(normalize);
+      if (req.dbReady) {
+        const { rows } = await query('SELECT * FROM onboarding_applications ORDER BY created_at DESC');
+        const normalize = (r) => ({
+          ...(r.payload || {}),
+          id: r.target_id,
+          applicationId: r.id,
+          type: r.type,
+          name: r.name,
+          owner: r.owner,
+          phone: r.phone,
+          email: r.email,
+          status: r.status,
+          remarks: r.remarks || '',
+          adminId: r.admin_id || '',
+          verificationHistory: r.verification_history || [],
+          createdAt: r.created_at,
+          updatedAt: r.updated_at
+        });
+        const all = rows.map(normalize);
+        return res.json({
+          success: true,
+          data: {
+            all,
+            restaurants: all.filter((a) => a.type === 'restaurant'),
+            riders: all.filter((a) => a.type === 'rider')
+          }
+        });
+      }
+
+      const store = await readS3Store();
+      const all = store.onboardingApplications || [];
       return res.json({
         success: true,
         data: {
@@ -441,70 +611,131 @@ export const onboardingController = {
       const adminId = req.authUser?.id || 'adm_super';
       const adminName = req.authUser?.name || 'Admin';
 
-      const updatedHistory = await withTransaction(async (client) => {
-        const { rows: appRows } = await client.query(
-          'SELECT * FROM onboarding_applications WHERE target_id = $1 OR id = $1 LIMIT 1',
-          [id]
-        );
-        const app = appRows[0];
-        const prevHistory = Array.isArray(app?.verification_history) ? app.verification_history : [];
-        const nextHistory = [
-          {
-            status: normalizedDecision,
-            action:
+      if (req.dbReady) {
+        const updatedHistory = await withTransaction(async (client) => {
+          const { rows: appRows } = await client.query(
+            'SELECT * FROM onboarding_applications WHERE target_id = $1 OR id = $1 LIMIT 1',
+            [id]
+          );
+          const app = appRows[0];
+          const prevHistory = Array.isArray(app?.verification_history) ? app.verification_history : [];
+          const nextHistory = [
+            {
+              status: normalizedDecision,
+              action:
+                normalizedDecision === 'approved'
+                  ? 'Application Approved'
+                  : normalizedDecision === 'declined'
+                  ? 'Application Declined'
+                  : 'Moved to Under Review',
+              adminId,
+              actor: adminName,
+              remarks: String(remarks).trim(),
+              timestamp: new Date().toISOString()
+            },
+            ...prevHistory
+          ];
+
+          await client.query(
+            `UPDATE ${table} SET status = $1, remarks = $2, updated_at = NOW() WHERE id = $3`,
+            [normalizedDecision, String(remarks).trim(), id]
+          );
+          await client.query(
+            `UPDATE onboarding_applications
+             SET status = $1, remarks = $2, admin_id = $3, verification_history = $4::jsonb, updated_at = NOW()
+             WHERE target_id = $5 OR id = $5`,
+            [normalizedDecision, String(remarks).trim(), adminId, JSON.stringify(nextHistory), id]
+          );
+          await client.query(
+            `UPDATE auth_accounts SET active = $1, status = $2, updated_at = NOW() WHERE profile_id = $3`,
+            [normalizedDecision === 'approved', normalizedDecision, id]
+          );
+          await client.query(
+            `INSERT INTO audit_logs (id, admin_name, action, module, related_record)
+             VALUES ($1,$2,$3,$4,$5)`,
+            [
+              'aud_' + uuidv4().slice(0, 8),
+              adminName,
+              `${normalizedDecision.toUpperCase()} ${type} onboarding${remarks ? ` (${remarks})` : ''}`,
+              type === 'restaurant' ? 'Restaurants' : 'Riders',
+              id
+            ]
+          );
+          await client.query(
+            `INSERT INTO notifications (id, title, message, target_role)
+             VALUES ($1,$2,$3,$4)`,
+            [
+              'ntf_' + uuidv4().slice(0, 8),
+              `Application ${normalizedDecision.replace('_', ' ').toUpperCase()}`,
               normalizedDecision === 'approved'
-                ? 'Application Approved'
-                : normalizedDecision === 'declined'
-                ? 'Application Declined'
-                : 'Moved to Under Review',
-            adminId,
-            actor: adminName,
-            remarks: String(remarks).trim(),
-            timestamp: new Date().toISOString()
-          },
-          ...prevHistory
-        ];
+                ? `Congratulations! Your ${type} application (${id}) has been approved.`
+                : `Your ${type} application (${id}) status is now ${normalizedDecision}. ${remarks ? 'Reason: ' + remarks : ''}`,
+              type === 'restaurant' ? 'vendor' : 'rider'
+            ]
+          );
 
-        await client.query(
-          `UPDATE ${table} SET status = $1, remarks = $2, updated_at = NOW() WHERE id = $3`,
-          [normalizedDecision, String(remarks).trim(), id]
-        );
-        await client.query(
-          `UPDATE onboarding_applications
-           SET status = $1, remarks = $2, admin_id = $3, verification_history = $4::jsonb, updated_at = NOW()
-           WHERE target_id = $5 OR id = $5`,
-          [normalizedDecision, String(remarks).trim(), adminId, JSON.stringify(nextHistory), id]
-        );
-        await client.query(
-          `UPDATE auth_accounts SET active = $1, status = $2, updated_at = NOW() WHERE profile_id = $3`,
-          [normalizedDecision === 'approved', normalizedDecision, id]
-        );
-        await client.query(
-          `INSERT INTO audit_logs (id, admin_name, action, module, related_record)
-           VALUES ($1,$2,$3,$4,$5)`,
-          [
-            'aud_' + uuidv4().slice(0, 8),
-            adminName,
-            `${normalizedDecision.toUpperCase()} ${type} onboarding${remarks ? ` (${remarks})` : ''}`,
-            type === 'restaurant' ? 'Restaurants' : 'Riders',
-            id
-          ]
-        );
-        await client.query(
-          `INSERT INTO notifications (id, title, message, target_role)
-           VALUES ($1,$2,$3,$4)`,
-          [
-            'ntf_' + uuidv4().slice(0, 8),
-            `Application ${normalizedDecision.replace('_', ' ').toUpperCase()}`,
+          return nextHistory;
+        });
+
+        return res.json({
+          success: true,
+          id,
+          status: normalizedDecision,
+          remarks: String(remarks).trim(),
+          adminId,
+          verificationHistory: updatedHistory
+        });
+      }
+
+      // Cloud S3 Store fallback
+      const store = await readS3Store();
+      const idx = store.onboardingApplications.findIndex((a) => a.id === id || a.targetId === id || a.applicationId === id);
+      if (idx === -1) {
+        return res.status(404).json({ success: false, message: 'Application not found.' });
+      }
+      const prevHist = Array.isArray(store.onboardingApplications[idx].verificationHistory)
+        ? store.onboardingApplications[idx].verificationHistory
+        : [];
+      const nextHist = [
+        {
+          status: normalizedDecision,
+          action:
             normalizedDecision === 'approved'
-              ? `Congratulations! Your ${type} application (${id}) has been approved.`
-              : `Your ${type} application (${id}) status is now ${normalizedDecision}. ${remarks ? 'Reason: ' + remarks : ''}`,
-            type === 'restaurant' ? 'vendor' : 'rider'
-          ]
-        );
+              ? 'Application Approved'
+              : normalizedDecision === 'declined'
+              ? 'Application Declined'
+              : 'Moved to Under Review',
+          adminId,
+          actor: adminName,
+          remarks: String(remarks).trim(),
+          timestamp: new Date().toISOString()
+        },
+        ...prevHist
+      ];
+      store.onboardingApplications[idx] = {
+        ...store.onboardingApplications[idx],
+        status: normalizedDecision,
+        remarks: String(remarks).trim(),
+        adminId,
+        verificationHistory: nextHist,
+        updatedAt: new Date().toISOString()
+      };
 
-        return nextHistory;
+      const targetId = store.onboardingApplications[idx].id;
+      store.authAccounts = store.authAccounts.map((acc) =>
+        acc.profile_id === targetId || acc.profile_id === id
+          ? { ...acc, active: normalizedDecision === 'approved', status: normalizedDecision }
+          : acc
+      );
+      store.auditLogs.unshift({
+        id: 'aud_' + uuidv4().slice(0, 8),
+        adminName,
+        action: `${normalizedDecision.toUpperCase()} ${type} onboarding`,
+        module: type === 'restaurant' ? 'Restaurants' : 'Riders',
+        relatedRecord: id,
+        createdAt: new Date().toISOString()
       });
+      await writeS3Store(store);
 
       return res.json({
         success: true,
@@ -512,7 +743,7 @@ export const onboardingController = {
         status: normalizedDecision,
         remarks: String(remarks).trim(),
         adminId,
-        verificationHistory: updatedHistory
+        verificationHistory: nextHist
       });
     } catch (err) {
       console.error('Onboarding decision error:', err);
