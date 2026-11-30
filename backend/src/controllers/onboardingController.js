@@ -158,8 +158,19 @@ export const onboardingController = {
         data: restaurantRecord
       });
     } catch (err) {
-      console.error('Submit restaurant onboarding error:', err);
-      return res.status(500).json({ success: false, message: 'Failed to submit restaurant application.' });
+      const errorId = 'ERR_' + uuidv4().slice(0, 8).toUpperCase();
+      console.error(`[${errorId}]`, {
+        endpoint: '/api/onboarding/restaurant',
+        operation: 'submit_restaurant_onboarding',
+        category: 'database_insert',
+        status: 500,
+        detail: err.message
+      });
+      return res.status(500).json({
+        success: false,
+        errorId,
+        message: 'Unable to submit your application right now. Please try again.'
+      });
     }
   },
 
@@ -316,8 +327,19 @@ export const onboardingController = {
         data: riderRecord
       });
     } catch (err) {
-      console.error('Submit rider onboarding error:', err);
-      return res.status(500).json({ success: false, message: 'Failed to submit rider application.' });
+      const errorId = 'ERR_' + uuidv4().slice(0, 8).toUpperCase();
+      console.error(`[${errorId}]`, {
+        endpoint: '/api/onboarding/rider',
+        operation: 'submit_rider_onboarding',
+        category: 'database_insert',
+        status: 500,
+        detail: err.message
+      });
+      return res.status(500).json({
+        success: false,
+        errorId,
+        message: 'Unable to submit your application right now. Please try again.'
+      });
     }
   },
 

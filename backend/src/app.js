@@ -59,10 +59,16 @@ app.use('/api', async (req, res, next) => {
     await ensureDbReady();
     return next();
   } catch (err) {
-    console.error('Database connection error:', err.message);
+    console.error('[DB_INIT_ERROR]', {
+      endpoint: req.originalUrl,
+      operation: 'db_init',
+      category: 'database_connection',
+      status: 503,
+      detail: err.message
+    });
     return res.status(503).json({
       success: false,
-      message: 'Database connection unavailable. Please verify PostgreSQL / RDS configuration.'
+      message: 'Service is temporarily unavailable. Please try again.'
     });
   }
 });

@@ -174,10 +174,14 @@ export async function strictApiRequest(endpoint, options = {}) {
     clearTimeout(timeoutId);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      const safeMessage =
+        res.status >= 500
+          ? 'Unable to complete your request right now. Please try again.'
+          : (data?.message || 'Please check your entered information and try again.');
       return {
         success: false,
         status: res.status,
-        message: data?.message || `Server returned error (${res.status})`
+        message: safeMessage
       };
     }
     return data;
@@ -186,8 +190,8 @@ export async function strictApiRequest(endpoint, options = {}) {
       success: false,
       networkError: true,
       message: err?.name === 'AbortError'
-        ? 'Request timed out. Please try again.'
-        : 'Unable to reach backend server. Please verify API/database connection.'
+        ? 'The request took too long. Please try again.'
+        : 'Unable to connect right now. Please check your internet connection and try again.'
     };
   }
 }
@@ -411,12 +415,12 @@ export async function authApiRequest(endpoint, options = {}) {
   }
 }
 
-// --- AWS S3 Media Helpers ---
+// --- Media & Document Upload Helpers ---
 export async function uploadMediaToS3(file, folder = 'vride-media') {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('folder', folder);
-  return await apiRequest('/media/upload', {
+  return await strictApiRequest('/media/upload', {
     method: 'POST',
     body: formData,
     timeout: 15000

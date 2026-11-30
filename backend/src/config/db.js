@@ -56,8 +56,15 @@ export async function withTransaction(callback) {
 }
 
 export async function initSchema() {
-  const sql = fs.readFileSync(SCHEMA_FILE, 'utf-8');
+  let sql = '';
+  if (fs.existsSync(SCHEMA_FILE)) {
+    sql = fs.readFileSync(SCHEMA_FILE, 'utf-8');
+  } else {
+    const fallbackPath = path.resolve(process.cwd(), 'backend/src/config/schema.sql');
+    sql = fs.readFileSync(fallbackPath, 'utf-8');
+  }
   await pool.query(sql);
+  await pool.query('ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS data_url TEXT');
   console.log('PostgreSQL (RDS) schema initialized.');
 }
 

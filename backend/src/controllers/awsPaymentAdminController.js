@@ -17,33 +17,96 @@ const getRazorpayClient = () => {
 };
 
 // =====================================================================
-// 1. AWS S3 MEDIA MANAGEMENT CONTROLLER
+// 1. MEDIA & DOCUMENT MANAGEMENT CONTROLLER
 // =====================================================================
+const ALLOWED_MIME_PREFIXES = ['image/', 'application/pdf'];
+
 export const mediaController = {
   upload: async (req, res) => {
+    const errorId = 'ERR_' + uuidv4().slice(0, 8).toUpperCase();
     try {
       if (!req.file) {
-        return res.status(400).json({ success: false, message: 'No file uploaded' });
+        return res.status(400).json({ success: false, message: 'Please select a document or image to upload.' });
       }
-      const folder = req.body.folder || 'vride-media';
-      const result = await uploadBufferToS3({
-        buffer: req.file.buffer,
-        originalName: req.file.originalname,
-        mimeType: req.file.mimetype,
-        folder
-      });
+      const mime = req.file.mimetype || 'application/octet-stream';
+      if (!ALLOWED_MIME_PREFIXES.some((p) => mime.startsWith(p))) {
+        return res.status(400).json({ success: false, message: 'Only image or PDF documents are supported.' });
+      }
 
+      const folder = req.body.folder || 'vride-media';
       const id = 'med_' + uuidv4().slice(0, 8);
+      let result = null;
+      let dataUrl = null;
+
+      try {
+        if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) {
+          result = await uploadBufferToS3({
+            buffer: req.file.buffer,
+            originalName: req.file.originalname,
+            mimeType: mime,
+            folder
+          });
+        }
+      } catch (storageErr) {
+        console.warn(`[${errorId}] Primary object upload fallback triggered:`, {
+          endpoint: '/api/media/upload',
+          operation: 'document_upload',
+          category: 'storage_fallback',
+          detail: storageErr.message
+        });
+      }
+
+      if (!result) {
+        const key = `${folder}/${Date.now()}-${(req.file.originalname || 'doc').replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+        dataUrl = `data:${mime};base64,${req.file.buffer.toString('base64')}`;
+        result = {
+          key,
+          url: `/api/media/file/${id}`,
+          mimeType: mime,
+          size: req.file.size
+        };
+      }
+
       const { rows } = await query(
-        `INSERT INTO media_assets (id, key, url, folder, mime_type, size, uploaded_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-        [id, result.key, result.url, folder, req.file.mimetype, req.file.size, req.body.uploadedBy || 'admin']
+        `INSERT INTO media_assets (id, key, url, folder, mime_type, size, uploaded_by, data_url)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, key, url, folder, mime_type, size, uploaded_by, created_at`,
+        [id, result.key, result.url, folder, mime, req.file.size, req.body.uploadedBy || 'applicant', dataUrl]
       );
 
       return res.json({ success: true, data: { ...result, ...rows[0] } });
     } catch (err) {
-      console.error('S3 upload error:', err);
-      return res.status(500).json({ success: false, message: err.message || 'S3 upload failed' });
+      console.error(`[${errorId}]`, {
+        endpoint: '/api/media/upload',
+        operation: 'document_upload',
+        category: 'upload_error',
+        status: 500,
+        detail: err.message
+      });
+      return res.status(500).json({
+        success: false,
+        errorId,
+        message: 'Document upload was unsuccessful. Please select the document again.'
+      });
+    }
+  },
+
+  serveFile: async (req, res) => {
+    try {
+      const { rows } = await query('SELECT mime_type, data_url, url FROM media_assets WHERE id = $1 LIMIT 1', [req.params.id]);
+      const asset = rows[0];
+      if (!asset) return res.status(404).json({ success: false, message: 'Document not found' });
+      if (asset.data_url && asset.data_url.includes(',')) {
+        const base64Data = asset.data_url.split(',')[1];
+        const buf = Buffer.from(base64Data, 'base64');
+        res.setHeader('Content-Type', asset.mime_type || 'application/octet-stream');
+        return res.send(buf);
+      }
+      if (asset.url && asset.url.startsWith('http')) {
+        return res.redirect(asset.url);
+      }
+      return res.status(404).json({ success: false, message: 'Document content unavailable' });
+    } catch {
+      return res.status(500).json({ success: false, message: 'Unable to load document' });
     }
   },
 

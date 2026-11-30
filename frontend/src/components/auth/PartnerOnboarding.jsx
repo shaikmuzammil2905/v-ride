@@ -115,22 +115,25 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
 
   const handleFileUpload = async (formType, fieldNameKey, fieldUrlKey, file) => {
     if (!file) return;
+    setError('');
     setUploadingField(fieldNameKey);
     const res = await uploadMediaToS3(file, `onboarding/${formType}`);
     setUploadingField('');
-    const url = res?.data?.url || '';
+    if (!res?.success || !res?.data?.url) {
+      setError('Document upload was unsuccessful. Please select the document again.');
+      return;
+    }
+    const url = res.data.url;
     if (formType === 'restaurant') {
       setRestForm((p) => ({ ...p, [fieldNameKey]: file.name, [fieldUrlKey]: url }));
     } else {
       setRiderForm((p) => ({ ...p, [fieldNameKey]: file.name, [fieldUrlKey]: url }));
     }
-    if (!res?.success) {
-      setError(`Could not upload ${file.name} to S3 storage. Please try again.`);
-    }
   };
 
   const handleRestaurantSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setError('');
     if (!restForm.termsAccepted) {
       setError('Please accept the Terms & Conditions and commission agreement.');
@@ -140,12 +143,16 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
     const res = await strictApiRequest('/onboarding/restaurant', {
       method: 'POST',
       body: JSON.stringify(restForm),
-      timeout: 12000
+      timeout: 15000
     });
     setLoading(false);
 
     if (!res?.success) {
-      setError(res?.message || 'Failed to save restaurant application. Please try again.');
+      setError(
+        res?.status && res.status < 500
+          ? res.message
+          : 'Your application could not be submitted. Your entered information has been preserved.'
+      );
       return;
     }
 
@@ -153,12 +160,14 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
       type: 'Restaurant Owner',
       applicationId: res.applicationId,
       name: restForm.restaurantName,
+      message: 'Your restaurant registration has been submitted successfully. Your application is awaiting admin approval.',
       status: 'pending'
     });
   };
 
   const handleRiderSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setError('');
     if (!riderForm.termsAccepted) {
       setError('Please accept the Terms & Conditions to submit your application.');
@@ -168,12 +177,16 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
     const res = await strictApiRequest('/onboarding/rider', {
       method: 'POST',
       body: JSON.stringify(riderForm),
-      timeout: 12000
+      timeout: 15000
     });
     setLoading(false);
 
     if (!res?.success) {
-      setError(res?.message || 'Failed to save rider application. Please try again.');
+      setError(
+        res?.status && res.status < 500
+          ? res.message
+          : 'Your application could not be submitted. Your entered information has been preserved.'
+      );
       return;
     }
 
@@ -181,6 +194,7 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
       type: 'Rider Partner',
       applicationId: res.applicationId,
       name: riderForm.fullName,
+      message: 'Your rider registration has been submitted successfully. Your application is awaiting admin verification.',
       status: 'pending'
     });
   };
@@ -210,8 +224,7 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
           </span>
           <h3 className="font-black text-base text-gray-900 mt-2">Application Received!</h3>
           <p className="text-xs text-gray-600 mt-1">
-            Your <strong>{submittedApp.type}</strong> onboarding application for{' '}
-            <strong>{submittedApp.name}</strong> has been sent to V RIDE Admin for document verification.
+            {submittedApp.message || `Your ${submittedApp.type} onboarding application for ${submittedApp.name} has been submitted.`}
           </p>
         </div>
 

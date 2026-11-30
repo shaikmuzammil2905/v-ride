@@ -55,8 +55,9 @@ router.get('/auth/me', requireAuth, authSystemController.me);
 router.post('/auth/logout', authSystemController.logout);
 router.put('/auth/profile', requireAuth, authController.updateProfile);
 
-// --- AWS S3 Media Management Routes ---
+// --- Media & Document Management Routes ---
 router.post('/media/upload', upload.single('file'), mediaController.upload);
+router.get('/media/file/:id', mediaController.serveFile);
 router.get('/media/list', mediaController.list);
 router.delete('/media', mediaController.remove);
 router.post('/media/presign', mediaController.presign);
