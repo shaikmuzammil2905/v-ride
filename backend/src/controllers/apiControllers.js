@@ -1,102 +1,103 @@
 import { v4 as uuidv4 } from 'uuid';
-import db from '../config/db.js';
+import { query, withTransaction } from '../config/db.js';
 
 // --- AUTH CONTROLLERS ---
 export const authController = {
   sendOtp: (req, res) => {
     const { phone } = req.body;
     if (!phone) return res.status(400).json({ success: false, message: 'Phone number is required' });
-    // In dev/demo, OTP is fixed or simulated
     const otp = '1234';
-    res.json({
-      success: true,
-      message: `OTP sent successfully to ${phone}`,
-      devOtp: otp
-    });
+    res.json({ success: true, message: `OTP sent successfully to ${phone}`, devOtp: otp });
   },
 
-  verifyOtp: (req, res) => {
-    const { phone, otp, role = 'customer' } = req.body;
-    if (!phone) return res.status(400).json({ success: false, message: 'Phone is required' });
+  verifyOtp: async (req, res) => {
+    try {
+      const { phone, role = 'customer' } = req.body;
+      if (!phone) return res.status(400).json({ success: false, message: 'Phone is required' });
+      const phone10 = String(phone).replace(/\D/g, '').slice(-10);
 
-    if (role === 'partner') {
-      let partner = db.get('partners').find(p => p.phone === phone || p.phone.includes(phone.replace(/\D/g, '').slice(-10)));
-      if (!partner) {
-        // Auto-register new partner in pending state
-        partner = {
-          id: `ptn_${Date.now()}`,
-          name: 'New Partner',
-          phone,
-          email: '',
-          avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
-          vehicleType: 'bike',
-          vehicleModel: 'Motorcycle',
-          vehicleNumber: 'Pending',
-          rating: 5.0,
-          totalTrips: 0,
-          isOnline: false,
-          status: 'pending',
-          walletBalance: 0,
-          cashCollected: 0,
-          location: { lat: 17.4920, lng: 78.3610, address: 'Hyderabad' },
-          documents: { idProof: 'Pending', drivingLicense: 'Pending' },
-          createdAt: new Date().toISOString()
-        };
-        db.insert('partners', partner);
+      if (role === 'partner') {
+        const { rows } = await query(
+          "SELECT * FROM partners WHERE phone = $1 OR RIGHT(REGEXP_REPLACE(COALESCE(phone,''), '\\D', '', 'g'), 10) = $2 LIMIT 1",
+          [phone, phone10]
+        );
+        let partner = rows[0];
+        if (!partner) {
+          const { rows: inserted } = await query(
+            `INSERT INTO partners (id, name, phone, email, avatar, vehicle_type, vehicle_model, vehicle_number, is_online, status, location, documents)
+             VALUES ($1,'New Partner',$2,'',$3,'bike','Motorcycle','Pending',FALSE,'pending',$4::jsonb,$5::jsonb)
+             RETURNING *`,
+            [
+              `ptn_${Date.now()}`,
+              phone,
+              'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
+              JSON.stringify({ lat: 17.4920, lng: 78.3610, address: 'Hyderabad' }),
+              JSON.stringify({ idProof: 'Pending', drivingLicense: 'Pending' })
+            ]
+          );
+          partner = inserted[0];
+        }
+        return res.json({ success: true, message: 'Partner verified successfully', token: `jwt_partner_${partner.id}`, partner });
       }
-      return res.json({
-        success: true,
-        message: 'Partner verified successfully',
-        token: `jwt_partner_${partner.id}`,
-        partner
-      });
-    }
 
-    // Default: Customer
-    let user = db.get('users').find(u => u.phone === phone || u.phone.includes(phone.replace(/\D/g, '').slice(-10)));
-    if (!user) {
-      user = {
-        id: `usr_${Date.now()}`,
-        name: 'Guest User',
-        phone,
-        email: '',
-        avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
-        role: 'customer',
-        walletBalance: 250,
-        savedAddresses: [
-          { id: 'addr_default', type: 'Home', address: 'Miyapur, Hyderabad', coords: [17.4948, 78.3578] }
-        ],
-        createdAt: new Date().toISOString()
-      };
-      db.insert('users', user);
-    }
+      const { rows } = await query(
+        "SELECT * FROM users WHERE phone = $1 OR RIGHT(REGEXP_REPLACE(COALESCE(phone,''), '\\D', '', 'g'), 10) = $2 LIMIT 1",
+        [phone, phone10]
+      );
+      let user = rows[0];
+      if (!user) {
+        const { rows: inserted } = await query(
+          `INSERT INTO users (id, name, phone, email, avatar, role, wallet_balance, saved_addresses)
+           VALUES ($1,'Guest User',$2,'',$3,'customer',250,$4::jsonb)
+           RETURNING *`,
+          [
+            `usr_${Date.now()}`,
+            phone,
+            'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
+            JSON.stringify([{ id: 'addr_default', type: 'Home', address: 'Miyapur, Hyderabad', coords: [17.4948, 78.3578] }])
+          ]
+        );
+        user = inserted[0];
+      }
 
-    res.json({
-      success: true,
-      message: 'Login successful',
-      token: `jwt_user_${user.id}`,
-      user
-    });
+      return res.json({ success: true, message: 'Login successful', token: `jwt_user_${user.id}`, user });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: 'OTP verification error' });
+    }
   },
 
-  getCurrentUser: (req, res) => {
-    const user = db.findById('users', 'usr_srilatha') || db.get('users')[0];
-    res.json({ success: true, user });
+  getCurrentUser: async (req, res) => {
+    const { rows } = await query("SELECT * FROM users WHERE id = 'usr_srilatha' LIMIT 1");
+    const fallback = rows[0] || (await query('SELECT * FROM users LIMIT 1')).rows[0];
+    return res.json({ success: true, user: fallback });
   },
 
-  updateProfile: (req, res) => {
+  updateProfile: async (req, res) => {
     const { id, name, email, avatar, savedAddresses } = req.body;
-    const updated = db.update('users', id || 'usr_srilatha', { name, email, avatar, savedAddresses });
-    res.json({ success: true, user: updated });
+    const { rows } = await query(
+      `UPDATE users
+       SET name = COALESCE($1, name),
+           email = COALESCE($2, email),
+           avatar = COALESCE($3, avatar),
+           saved_addresses = COALESCE($4::jsonb, saved_addresses),
+           updated_at = NOW()
+       WHERE id = $5
+       RETURNING *`,
+      [name || null, email || null, avatar || null, savedAddresses ? JSON.stringify(savedAddresses) : null, id || 'usr_srilatha']
+    );
+    return res.json({ success: true, user: rows[0] });
   }
 };
 
 // --- RIDE CONTROLLERS ---
 export const rideController = {
-  estimateFare: (req, res) => {
+  estimateFare: async (req, res) => {
     const { vehicleType = 'bike', distanceKm = 5.4 } = req.body;
-    const pricing = db.get('pricingRules').find(p => p.service === vehicleType) || { baseFare: 25, perKmRate: 8, surgeMultiplier: 1.0 };
-    const calculatedFare = Math.round(pricing.baseFare + (distanceKm * pricing.perKmRate) * pricing.surgeMultiplier);
+    const { rows } = await query('SELECT * FROM pricing_rules WHERE service = $1 LIMIT 1', [vehicleType]);
+    const pricing = rows[0] || { base_fare: 25, per_km_rate: 8, surge_multiplier: 1.0 };
+    const calculatedFare = Math.round(
+      Number(pricing.base_fare) + Number(distanceKm) * Number(pricing.per_km_rate) * Number(pricing.surge_multiplier || 1)
+    );
     const minFare = Math.max(30, calculatedFare - 8);
     const maxFare = calculatedFare + 8;
 
@@ -111,528 +112,486 @@ export const rideController = {
     });
   },
 
-  bookRide: (req, res) => {
-    const {
-      userId = 'usr_srilatha',
-      userName = 'Sri Latha',
-      userPhone = '+91 98765 43210',
-      vehicleType = 'bike',
-      pickupLocation = 'Miyapur, Hyderabad',
-      dropLocation = 'Kukatpally, Hyderabad',
-      distanceKm = 5.4,
-      paymentMethod = 'UPI'
-    } = req.body;
+  bookRide: async (req, res) => {
+    try {
+      const {
+        userId = 'usr_srilatha',
+        userName = 'Sri Latha',
+        userPhone = '+91 98765 43210',
+        vehicleType = 'bike',
+        pickupLocation = 'Miyapur, Hyderabad',
+        dropLocation = 'Kukatpally, Hyderabad',
+        pickupCoords = [17.4948, 78.3578],
+        dropCoords = [17.4849, 78.4138],
+        distanceKm = 5.4,
+        paymentMethod = 'UPI'
+      } = req.body;
 
-    // Calculate fare
-    const pricing = db.get('pricingRules').find(p => p.service === vehicleType) || { baseFare: 25, perKmRate: 8, surgeMultiplier: 1.0 };
-    const fare = Math.round(pricing.baseFare + (distanceKm * pricing.perKmRate) * (pricing.surgeMultiplier || 1.0));
+      const { rows: pRules } = await query('SELECT * FROM pricing_rules WHERE service = $1 LIMIT 1', [vehicleType]);
+      const pricing = pRules[0] || { base_fare: 25, per_km_rate: 8, surge_multiplier: 1.0 };
+      const fare = Math.round(Number(pricing.base_fare) + Number(distanceKm) * Number(pricing.per_km_rate) * Number(pricing.surge_multiplier || 1));
 
-    // Find available active partner matching vehicle or fallback to first online partner
-    const availablePartner = db.get('partners').find(p => p.isOnline && p.status === 'approved' && (p.vehicleType === vehicleType || vehicleType === 'bike')) 
-      || db.findById('partners', 'ptn_ramesh');
+      const { rows: partners } = await query(
+        "SELECT * FROM partners WHERE vehicle_type = $1 AND is_online = TRUE AND status = 'approved' LIMIT 1",
+        [vehicleType]
+      );
+      const partner = partners[0] || (await query("SELECT * FROM partners WHERE id = 'ptn_ramesh' LIMIT 1")).rows[0];
+      const rideId = `ride_${uuidv4().slice(0, 8)}`;
+      const otp = String(Math.floor(1000 + Math.random() * 9000));
 
-    const otp = String(Math.floor(1000 + Math.random() * 9000));
+      const { rows } = await query(
+        `INSERT INTO rides
+          (id, user_id, user_name, user_phone, partner_id, partner_name, partner_phone, partner_vehicle, partner_rating, vehicle_type, pickup_location, drop_location, pickup_coords, drop_coords, distance_km, duration_mins, fare, payment_method, status, otp)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15,$16,$17,$18,'searching',$19)
+         RETURNING *`,
+        [
+          rideId, userId, userName, userPhone,
+          partner?.id || null, partner?.name || 'Ramesh K', partner?.phone || '+91 98480 12345',
+          `${partner?.vehicle_model || 'Bike'} (${partner?.vehicle_number || 'TS 08 EA 4521'})`,
+          partner?.rating || 4.8, vehicleType, pickupLocation, dropLocation,
+          JSON.stringify(pickupCoords), JSON.stringify(dropCoords),
+          distanceKm, Math.round(distanceKm * 3.5), fare, paymentMethod, otp
+        ]
+      );
 
-    const newRide = {
-      id: `ride_${Date.now()}`,
-      userId,
-      userName,
-      userPhone,
-      partnerId: availablePartner?.id || 'ptn_ramesh',
-      partnerName: availablePartner?.name || 'Ramesh K',
-      partnerPhone: availablePartner?.phone || '+91 98480 12345',
-      partnerAvatar: availablePartner?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
-      partnerRating: availablePartner?.rating || 4.8,
-      vehicleType,
-      vehicleModel: availablePartner?.vehicleModel || 'Bajaj Pulsar 150',
-      vehicleNumber: availablePartner?.vehicleNumber || 'TS 08 EA 4521',
-      pickupLocation,
-      dropLocation,
-      distanceKm,
-      fare,
-      otp,
-      status: 'assigned', // requested -> assigned -> arrived -> started -> completed -> cancelled
-      paymentMethod,
-      paymentStatus: 'pending',
-      etaMinutes: 4,
-      createdAt: new Date().toISOString()
-    };
-
-    db.insert('rides', newRide);
-    res.json({ success: true, message: 'Ride booked successfully', ride: newRide });
+      res.json({ success: true, message: 'Ride booked successfully', ride: rows[0] });
+    } catch (err) {
+      res.status(500).json({ success: false, message: 'Failed to book ride' });
+    }
   },
 
-  getRides: (req, res) => {
+  getRides: async (req, res) => {
     const { userId } = req.query;
-    const rides = userId ? db.filter('rides', r => r.userId === userId) : db.get('rides');
-    res.json({ success: true, rides });
+    const { rows } = userId
+      ? await query('SELECT * FROM rides WHERE user_id = $1 ORDER BY created_at DESC', [userId])
+      : await query('SELECT * FROM rides ORDER BY created_at DESC LIMIT 100');
+    res.json({ success: true, rides: rows });
   },
 
-  getRideById: (req, res) => {
-    const ride = db.findById('rides', req.params.id);
-    if (!ride) return res.status(404).json({ success: false, message: 'Ride not found' });
-    res.json({ success: true, ride });
+  getRideById: async (req, res) => {
+    const { rows } = await query('SELECT * FROM rides WHERE id = $1 LIMIT 1', [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ success: false, message: 'Ride not found' });
+    res.json({ success: true, ride: rows[0] });
   },
 
-  updateRideStatus: (req, res) => {
-    const { status, otp } = req.body;
-    const ride = db.findById('rides', req.params.id);
-    if (!ride) return res.status(404).json({ success: false, message: 'Ride not found' });
+  updateRideStatus: async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { status } = req.body;
+      const { rows: existing } = await query('SELECT * FROM rides WHERE id = $1 LIMIT 1', [id]);
+      const ride = existing[0];
+      if (!ride) return res.status(404).json({ success: false, message: 'Ride not found' });
 
-    if (status === 'started' && otp && otp !== ride.otp) {
-      return res.status(400).json({ success: false, message: 'Invalid Ride OTP. Please check with customer.' });
-    }
-
-    const updates = { status };
-    if (status === 'completed') {
-      updates.paymentStatus = 'paid';
-      // Record transaction
-      db.insert('transactions', {
-        id: `txn_${Date.now()}`,
-        entityType: 'user',
-        entityId: ride.userId,
-        type: 'debit',
-        amount: ride.fare,
-        title: `Ride to ${ride.dropLocation}`,
-        status: 'success',
-        date: new Date().toISOString().split('T')[0]
+      const updated = await withTransaction(async (client) => {
+        if (status === 'completed' && ride.status !== 'completed') {
+          if (ride.payment_method === 'Wallet' && ride.user_id) {
+            await client.query('UPDATE users SET wallet_balance = GREATEST(0, wallet_balance - $1) WHERE id = $2', [ride.fare, ride.user_id]);
+          }
+          await client.query(
+            `INSERT INTO transactions (id, user_id, type, title, amount, status, date)
+             VALUES ($1,$2,'debit',$3,$4,'paid',$5)`,
+            ['tx_' + uuidv4().slice(0, 8), ride.user_id, `Ride to ${ride.drop_location}`, ride.fare, new Date().toLocaleDateString('en-IN')]
+          );
+          if (ride.partner_id) {
+            const earnings = Math.round(Number(ride.fare) * 0.85);
+            await client.query(
+              'UPDATE partners SET wallet_balance = wallet_balance + $1, total_trips = total_trips + 1 WHERE id = $2',
+              [earnings, ride.partner_id]
+            );
+          }
+        }
+        const { rows } = await client.query(
+          'UPDATE rides SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
+          [status, id]
+        );
+        return rows[0];
       });
-      // Partner earnings
-      const partner = db.findById('partners', ride.partnerId);
-      if (partner) {
-        const commission = Math.round(ride.fare * 0.15);
-        const partnerEarning = ride.fare - commission;
-        db.update('partners', partner.id, {
-          walletBalance: (partner.walletBalance || 0) + partnerEarning,
-          totalTrips: (partner.totalTrips || 0) + 1
-        });
-      }
-    }
 
-    const updated = db.update('rides', req.params.id, updates);
-    res.json({ success: true, message: `Ride status updated to ${status}`, ride: updated });
+      res.json({ success: true, ride: updated });
+    } catch (err) {
+      res.status(500).json({ success: false, message: 'Failed to update ride status' });
+    }
   },
 
-  rateRide: (req, res) => {
+  rateRide: async (req, res) => {
+    const { id } = req.params;
     const { rating, review } = req.body;
-    const updated = db.update('rides', req.params.id, { rating, review });
-    res.json({ success: true, message: 'Thank you for rating!', ride: updated });
+    const { rows } = await query(
+      'UPDATE rides SET rating = $1, review = $2, updated_at = NOW() WHERE id = $3 RETURNING *',
+      [rating, review || '', id]
+    );
+    res.json({ success: true, ride: rows[0] });
   }
 };
 
 // --- PARCEL & PICK-DROP CONTROLLERS ---
 export const parcelController = {
-  estimateFare: (req, res) => {
-    const { category = 'Small (≤ 1 kg)', distanceKm = 8.2 } = req.body;
-    let base = 40;
-    let perKm = 9;
-    if (category.includes('Medium')) { base = 70; perKm = 12; }
-    if (category.includes('Large')) { base = 110; perKm = 15; }
-
-    const fare = Math.round(base + (distanceKm * perKm));
-    res.json({ success: true, fare, distanceKm });
+  estimateFare: async (req, res) => {
+    const { size = 'small', distanceKm = 6 } = req.body;
+    const { rows } = await query('SELECT * FROM pricing_rules WHERE service = $1 LIMIT 1', [`parcel_${size}`]);
+    const rule = rows[0] || { base_fare: 40, per_km_rate: 9 };
+    const fare = Math.round(Number(rule.base_fare) + Number(distanceKm) * Number(rule.per_km_rate));
+    res.json({ success: true, size, distanceKm, fare });
   },
 
-  bookParcel: (req, res) => {
+  bookParcel: async (req, res) => {
     const {
       userId = 'usr_srilatha',
-      userName = 'Sri Latha',
-      pickupAddress = 'Miyapur, Hyderabad',
-      deliveryAddress = 'Gachibowli, Hyderabad',
       senderName = 'Sri Latha',
       senderPhone = '+91 98765 43210',
-      receiverName = 'Anil Kumar',
-      receiverPhone = '+91 99887 65432',
-      category = 'Small (≤ 1 kg)',
-      itemType = 'Documents',
-      instructions = 'Handle with care'
-    } = req.body;
-
-    const partner = db.get('partners').find(p => p.isOnline && p.status === 'approved') || db.findById('partners', 'ptn_suresh');
-
-    const newParcel = {
-      id: `pcl_${Date.now()}`,
-      userId,
-      userName,
-      pickupAddress,
-      deliveryAddress,
-      senderName,
-      senderPhone,
       receiverName,
       receiverPhone,
-      category,
-      itemType,
-      instructions,
-      fare: category.includes('Large') ? 160 : category.includes('Medium') ? 115 : 85,
-      pickupOtp: String(Math.floor(1000 + Math.random() * 9000)),
-      deliveryOtp: String(Math.floor(1000 + Math.random() * 9000)),
-      partnerId: partner?.id || 'ptn_suresh',
-      partnerName: partner?.name || 'Suresh Reddy',
-      status: 'assigned', // booked -> assigned -> picked_up -> in_transit -> delivered -> cancelled
-      createdAt: new Date().toISOString()
-    };
-
-    db.insert('parcels', newParcel);
-    res.json({ success: true, message: 'Parcel delivery scheduled successfully', parcel: newParcel });
-  },
-
-  getParcels: (req, res) => {
-    const { userId } = req.query;
-    const parcels = userId ? db.filter('parcels', p => p.userId === userId) : db.get('parcels');
-    res.json({ success: true, parcels });
-  },
-
-  bookPickDrop: (req, res) => {
-    const {
-      userId = 'usr_srilatha',
-      userName = 'Sri Latha',
-      pickupAddress = 'Jubilee Hills, Hyderabad',
-      dropAddress = 'Banjara Hills, Hyderabad',
-      senderName = 'Sri Latha',
-      senderPhone = '+91 98765 43210',
-      receiverName = 'Priya Sharma',
-      receiverPhone = '+91 97654 32109',
-      itemType = 'Documents',
-      notes = 'Handle with care'
-    } = req.body;
-
-    const partner = db.findById('partners', 'ptn_ramesh') || db.get('partners')[0];
-
-    const pickdrop = {
-      id: `pkd_${Date.now()}`,
-      userId,
-      userName,
       pickupAddress,
       dropAddress,
-      senderName,
-      senderPhone,
-      receiverName,
-      receiverPhone,
-      itemType,
-      notes,
-      fare: 75,
-      partnerId: partner?.id || 'ptn_ramesh',
-      partnerName: partner?.name || 'Ramesh K',
-      status: 'assigned',
-      createdAt: new Date().toISOString()
-    };
+      packageSize = 'small',
+      packageType = 'Documents',
+      weightKg = 1,
+      distanceKm = 6,
+      paymentMethod = 'UPI'
+    } = req.body;
 
-    db.insert('pickdrops', pickdrop);
-    res.json({ success: true, message: 'Pick & Drop order confirmed', pickdrop });
+    const { rows: pRules } = await query('SELECT * FROM pricing_rules WHERE service = $1 LIMIT 1', [`parcel_${packageSize}`]);
+    const rule = pRules[0] || { base_fare: 40, per_km_rate: 9 };
+    const fare = Math.round(Number(rule.base_fare) + Number(distanceKm) * Number(rule.per_km_rate));
+    const partner = (await query("SELECT * FROM partners WHERE vehicle_type = 'bike' AND is_online = TRUE LIMIT 1")).rows[0];
+    const parcelId = `prc_${uuidv4().slice(0, 8)}`;
+    const otp = String(Math.floor(1000 + Math.random() * 9000));
+
+    const { rows } = await query(
+      `INSERT INTO parcels
+        (id, user_id, sender_name, sender_phone, receiver_name, receiver_phone, pickup_address, drop_address, package_size, package_type, weight_kg, distance_km, fare, payment_method, partner_id, partner_name, partner_phone, status, otp)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'searching',$18)
+       RETURNING *`,
+      [
+        parcelId, userId, senderName, senderPhone, receiverName, receiverPhone,
+        pickupAddress, dropAddress, packageSize, packageType, weightKg, distanceKm,
+        fare, paymentMethod, partner?.id || null, partner?.name || 'Ramesh K', partner?.phone || '+91 98480 12345', otp
+      ]
+    );
+    res.json({ success: true, parcel: rows[0] });
   },
 
-  getPickDrops: (req, res) => {
-    const pickdrops = db.get('pickdrops');
-    res.json({ success: true, pickdrops });
+  getParcels: async (req, res) => {
+    const { userId } = req.query;
+    const { rows } = userId
+      ? await query('SELECT * FROM parcels WHERE user_id = $1 ORDER BY created_at DESC', [userId])
+      : await query('SELECT * FROM parcels ORDER BY created_at DESC LIMIT 100');
+    res.json({ success: true, parcels: rows });
+  },
+
+  bookPickDrop: async (req, res) => {
+    const { userId = 'usr_srilatha', userName = 'Sri Latha', pickupAddress, dropAddress, itemDescription, instructions, paymentMethod = 'UPI' } = req.body;
+    const fare = 85;
+    const partner = (await query("SELECT * FROM partners WHERE is_online = TRUE LIMIT 1")).rows[0];
+    const pdId = `pd_${uuidv4().slice(0, 8)}`;
+    const otp = String(Math.floor(1000 + Math.random() * 9000));
+
+    const { rows } = await query(
+      `INSERT INTO pickdrops
+        (id, user_id, user_name, pickup_address, drop_address, item_description, instructions, fare, payment_method, partner_id, partner_name, status, otp)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'searching',$12)
+       RETURNING *`,
+      [pdId, userId, userName, pickupAddress, dropAddress, itemDescription, instructions || '', fare, paymentMethod, partner?.id || null, partner?.name || 'Ramesh K', otp]
+    );
+    res.json({ success: true, pickdrop: rows[0] });
+  },
+
+  getPickDrops: async (req, res) => {
+    const { userId } = req.query;
+    const { rows } = userId
+      ? await query('SELECT * FROM pickdrops WHERE user_id = $1 ORDER BY created_at DESC', [userId])
+      : await query('SELECT * FROM pickdrops ORDER BY created_at DESC LIMIT 100');
+    res.json({ success: true, pickdrops: rows });
   }
 };
 
-// --- FOOD & RESTAURANT CONTROLLERS ---
+// --- FOOD ORDERING CONTROLLERS ---
 export const foodController = {
-  getRestaurants: (req, res) => {
-    const { search, category } = req.query;
-    let list = db.get('restaurants');
+  getRestaurants: async (req, res) => {
+    const { search, cuisine } = req.query;
+    let sql = 'SELECT * FROM restaurants';
+    const params = [];
+    const clauses = [];
     if (search) {
-      const q = search.toLowerCase();
-      list = list.filter(r => r.name.toLowerCase().includes(q) || r.cuisines.some(c => c.toLowerCase().includes(q)));
+      params.push(`%${search.toLowerCase()}%`);
+      clauses.push(`(LOWER(name) LIKE $${params.length} OR LOWER(COALESCE(cuisine,'')) LIKE $${params.length})`);
     }
-    if (category && category !== 'All') {
-      list = list.filter(r => r.cuisines.some(c => c.toLowerCase() === category.toLowerCase()) || r.name.toLowerCase().includes(category.toLowerCase()));
+    if (cuisine && cuisine !== 'All') {
+      params.push(`%${cuisine.toLowerCase()}%`);
+      clauses.push(`LOWER(cuisines::text) LIKE $${params.length}`);
     }
-    res.json({ success: true, restaurants: list });
+    if (clauses.length) sql += ' WHERE ' + clauses.join(' AND ');
+    const { rows } = await query(sql, params);
+    res.json({ success: true, restaurants: rows });
   },
 
-  getRestaurantById: (req, res) => {
-    const restaurant = db.findById('restaurants', req.params.id);
-    if (!restaurant) return res.status(404).json({ success: false, message: 'Restaurant not found' });
-    const menuItems = db.filter('menuItems', item => item.restaurantId === restaurant.id);
-    res.json({ success: true, restaurant, menuItems });
+  getRestaurantById: async (req, res) => {
+    const { id } = req.params;
+    const { rows: restRows } = await query('SELECT * FROM restaurants WHERE id = $1 LIMIT 1', [id]);
+    if (!restRows[0]) return res.status(404).json({ success: false, message: 'Restaurant not found' });
+    const { rows: menu } = await query('SELECT * FROM menu_items WHERE restaurant_id = $1', [id]);
+    res.json({ success: true, restaurant: restRows[0], menu });
   },
 
-  createFoodOrder: (req, res) => {
+  createFoodOrder: async (req, res) => {
     const {
       userId = 'usr_srilatha',
       userName = 'Sri Latha',
       restaurantId = 'rest_paradise',
       restaurantName = 'Paradise Biryani',
       items = [],
-      subtotal = 598,
+      subtotal = 0,
       deliveryFee = 40,
-      couponCode = '',
+      tax = 30,
+      discount = 0,
+      total = 0,
       deliveryAddress = 'Flat 402, Lotus Residency, Miyapur, Hyderabad',
       paymentMethod = 'UPI'
     } = req.body;
 
-    let discount = 0;
-    if (couponCode === 'VRIDE20') {
-      discount = Math.min(100, Math.round(subtotal * 0.20));
-    }
+    const partner = (await query("SELECT * FROM partners WHERE is_online = TRUE LIMIT 1")).rows[0];
+    const orderId = `ord_${uuidv4().slice(0, 8)}`;
+    const otp = String(Math.floor(1000 + Math.random() * 9000));
 
-    const tax = Math.round(subtotal * 0.05);
-    const total = Math.max(0, subtotal + deliveryFee + tax - discount);
-    const partner = db.findById('partners', 'ptn_ramesh') || db.get('partners')[0];
-
-    const newOrder = {
-      id: `ord_${Math.floor(10000 + Math.random() * 90000)}`,
-      userId,
-      userName,
-      userPhone: '+91 98765 43210',
-      restaurantId,
-      restaurantName,
-      items: items.length ? items : [
-        { name: 'Chicken Biryani', quantity: 1, price: 299 },
-        { name: 'Mutton Biryani', quantity: 1, price: 299 }
-      ],
-      subtotal,
-      deliveryFee,
-      tax,
-      discount,
-      total,
-      deliveryAddress,
-      partnerId: partner?.id || 'ptn_ramesh',
-      partnerName: partner?.name || 'Ramesh K',
-      partnerPhone: partner?.phone || '+91 98480 12345',
-      partnerRating: 4.8,
-      partnerTrips: '2,341 trips',
-      partnerAvatar: partner?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
-      status: 'placed', // placed -> preparing -> picked_up -> arriving -> delivered
-      currentStep: 1,
-      etaText: 'Arriving in 25 min',
-      otp: String(Math.floor(1000 + Math.random() * 9000)),
-      paymentMethod,
-      paymentStatus: 'paid',
-      createdAt: new Date().toISOString()
-    };
-
-    db.insert('foodOrders', newOrder);
-    res.json({ success: true, message: 'Food order placed successfully!', order: newOrder });
+    const { rows } = await query(
+      `INSERT INTO food_orders
+        (id, user_id, user_name, restaurant_id, restaurant_name, items, subtotal, delivery_fee, tax, discount, total, delivery_address, payment_method, partner_id, partner_name, partner_phone, status, otp)
+       VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'placed',$17)
+       RETURNING *`,
+      [
+        orderId, userId, userName, restaurantId, restaurantName, JSON.stringify(items),
+        subtotal, deliveryFee, tax, discount, total, deliveryAddress, paymentMethod,
+        partner?.id || null, partner?.name || 'Ramesh K', partner?.phone || '+91 98480 12345', otp
+      ]
+    );
+    res.json({ success: true, order: rows[0] });
   },
 
-  getOrders: (req, res) => {
+  getOrders: async (req, res) => {
     const { userId } = req.query;
-    const orders = userId ? db.filter('foodOrders', o => o.userId === userId) : db.get('foodOrders');
-    res.json({ success: true, orders });
+    const { rows } = userId
+      ? await query('SELECT * FROM food_orders WHERE user_id = $1 ORDER BY created_at DESC', [userId])
+      : await query('SELECT * FROM food_orders ORDER BY created_at DESC LIMIT 100');
+    res.json({ success: true, orders: rows });
   },
 
-  getOrderById: (req, res) => {
-    const order = db.findById('foodOrders', req.params.id);
-    if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-    res.json({ success: true, order });
+  getOrderById: async (req, res) => {
+    const { rows } = await query('SELECT * FROM food_orders WHERE id = $1 LIMIT 1', [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ success: false, message: 'Order not found' });
+    res.json({ success: true, order: rows[0] });
   },
 
-  updateOrderStatus: (req, res) => {
-    const { status, currentStep, etaText } = req.body;
-    const updates = { status };
-    if (currentStep) updates.currentStep = currentStep;
-    if (etaText) updates.etaText = etaText;
-    const updated = db.update('foodOrders', req.params.id, updates);
-    res.json({ success: true, order: updated });
+  updateOrderStatus: async (req, res) => {
+    const { rows } = await query(
+      'UPDATE food_orders SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
+      [req.body.status, req.params.id]
+    );
+    if (!rows[0]) return res.status(404).json({ success: false, message: 'Order not found' });
+    res.json({ success: true, order: rows[0] });
   }
 };
 
-// --- PARTNER APP CONTROLLERS ---
+// --- DELIVERY PARTNER CONTROLLERS ---
 export const partnerController = {
-  getProfile: (req, res) => {
-    const partner = db.findById('partners', req.params.id || 'ptn_ramesh');
-    if (!partner) return res.status(404).json({ success: false, message: 'Partner not found' });
+  getProfile: async (req, res) => {
+    const { rows } = await query('SELECT * FROM partners WHERE id = $1 LIMIT 1', [req.params.id || 'ptn_ramesh']);
+    const partner = rows[0] || (await query('SELECT * FROM partners LIMIT 1')).rows[0];
     res.json({ success: true, partner });
   },
 
-  toggleOnline: (req, res) => {
-    const { isOnline } = req.body;
-    const partner = db.update('partners', req.params.id || 'ptn_ramesh', { isOnline });
-    res.json({ success: true, isOnline: partner?.isOnline });
+  toggleOnline: async (req, res) => {
+    const { id } = req.params;
+    const { rows } = await query('SELECT is_online FROM partners WHERE id = $1 LIMIT 1', [id]);
+    if (!rows[0]) return res.status(404).json({ success: false, message: 'Partner not found' });
+    const next = !rows[0].is_online;
+    const { rows: updated } = await query('UPDATE partners SET is_online = $1, updated_at = NOW() WHERE id = $2 RETURNING *', [next, id]);
+    res.json({ success: true, partner: updated[0] });
   },
 
-  getJobs: (req, res) => {
-    const partnerId = req.params.id || 'ptn_ramesh';
-    const rides = db.filter('rides', r => r.partnerId === partnerId);
-    const parcels = db.filter('parcels', p => p.partnerId === partnerId);
-    const foodOrders = db.filter('foodOrders', f => f.partnerId === partnerId);
+  getJobs: async (req, res) => {
+    const [ridesRes, parcelsRes, foodRes] = await Promise.all([
+      query("SELECT * FROM rides WHERE status IN ('searching','accepted') ORDER BY created_at DESC LIMIT 20"),
+      query("SELECT * FROM parcels WHERE status IN ('searching','accepted') ORDER BY created_at DESC LIMIT 20"),
+      query("SELECT * FROM food_orders WHERE status IN ('placed','preparing','ready') ORDER BY created_at DESC LIMIT 20")
+    ]);
     res.json({
       success: true,
-      activeJobs: {
-        rides: rides.filter(r => ['assigned', 'arrived', 'started'].includes(r.status)),
-        parcels: parcels.filter(p => ['assigned', 'picked_up', 'in_transit'].includes(p.status)),
-        foodOrders: foodOrders.filter(f => ['placed', 'preparing', 'picked_up', 'arriving'].includes(f.status))
-      },
-      completedJobs: {
-        rides: rides.filter(r => r.status === 'completed'),
-        parcels: parcels.filter(p => p.status === 'delivered'),
-        foodOrders: foodOrders.filter(f => f.status === 'delivered')
-      }
+      jobs: { rides: ridesRes.rows, parcels: parcelsRes.rows, foodOrders: foodRes.rows }
     });
   },
 
-  requestWithdrawal: (req, res) => {
-    const { partnerId = 'ptn_ramesh', amount = 1000, bankAccount, ifsc } = req.body;
-    const partner = db.findById('partners', partnerId);
-    if (!partner || (partner.walletBalance || 0) < amount) {
-      return res.status(400).json({ success: false, message: 'Insufficient partner wallet balance' });
-    }
-
-    const payout = {
-      id: `pay_${Date.now()}`,
-      partnerId,
-      partnerName: partner.name,
-      amount,
-      bankAccount: bankAccount || partner.documents?.bankAccount || 'HDFC Bank',
-      ifsc: ifsc || 'HDFC0001234',
-      status: 'pending',
-      requestedAt: new Date().toISOString()
-    };
-
-    db.insert('payouts', payout);
-    db.update('partners', partnerId, { walletBalance: partner.walletBalance - amount });
-    res.json({ success: true, message: 'Withdrawal request submitted successfully', payout });
+  requestWithdrawal: async (req, res) => {
+    const { partnerId = 'ptn_ramesh', amount = 500, bank = 'HDFC Bank' } = req.body;
+    const { rows } = await query(
+      `INSERT INTO payouts (id, partner_id, partner_name, type, amount, bank_account, status)
+       VALUES ($1,$2,'Ramesh K','rider',$3,$4,'pending') RETURNING *`,
+      [`pay_${uuidv4().slice(0, 8)}`, partnerId, amount, bank]
+    );
+    res.json({ success: true, payout: rows[0], message: 'Withdrawal request submitted' });
   }
 };
 
-// --- SUPER ADMIN CONTROLLERS ---
+// --- ADMIN CONTROLLERS ---
 export const adminController = {
-  getDashboardStats: (req, res) => {
-    const users = db.get('users');
-    const partners = db.get('partners');
-    const rides = db.get('rides');
-    const parcels = db.get('parcels');
-    const foodOrders = db.get('foodOrders');
+  getDashboardStats: async (req, res) => {
+    const [usersRes, partnersRes, ridesRes, parcelsRes, foodRes, restRes, ticketsRes] = await Promise.all([
+      query('SELECT COUNT(*)::int AS c FROM users'),
+      query("SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE is_online = TRUE)::int AS online FROM partners"),
+      query('SELECT COUNT(*)::int AS c, COALESCE(SUM(fare),0)::numeric AS rev FROM rides'),
+      query('SELECT COUNT(*)::int AS c, COALESCE(SUM(fare),0)::numeric AS rev FROM parcels'),
+      query('SELECT COUNT(*)::int AS c, COALESCE(SUM(total),0)::numeric AS rev FROM food_orders'),
+      query('SELECT COUNT(*)::int AS c FROM restaurants'),
+      query("SELECT COUNT(*)::int AS c FROM support_tickets WHERE status = 'open'")
+    ]);
 
-    const totalRidesRevenue = rides.reduce((acc, r) => acc + (r.fare || 0), 0);
-    const totalParcelRevenue = parcels.reduce((acc, p) => acc + (p.fare || 0), 0);
-    const totalFoodRevenue = foodOrders.reduce((acc, f) => acc + (f.total || 0), 0);
-    const totalRevenue = totalRidesRevenue + totalParcelRevenue + totalFoodRevenue;
-
+    const totalRevenue = Number(ridesRes.rows[0].rev) + Number(parcelsRes.rows[0].rev) + Number(foodRes.rows[0].rev);
     res.json({
       success: true,
       stats: {
-        totalUsers: users.length,
-        totalPartners: partners.length,
-        activePartners: partners.filter(p => p.isOnline).length,
-        totalRides: rides.length,
-        totalParcels: parcels.length,
-        totalFoodOrders: foodOrders.length,
+        totalUsers: usersRes.rows[0].c,
+        totalPartners: partnersRes.rows[0].total,
+        onlinePartners: partnersRes.rows[0].online,
+        totalRides: ridesRes.rows[0].c,
+        totalParcels: parcelsRes.rows[0].c,
+        totalFoodOrders: foodRes.rows[0].c,
+        totalRestaurants: restRes.rows[0].c,
         totalRevenue,
-        pendingApprovals: partners.filter(p => p.status === 'pending').length,
-        recentActivity: [
-          ...rides.slice(0, 3).map(r => ({ type: 'Ride', desc: `${r.userName} booked ${r.vehicleType} ride`, time: r.createdAt })),
-          ...foodOrders.slice(0, 3).map(f => ({ type: 'Food', desc: `${f.userName} ordered from ${f.restaurantName}`, time: f.createdAt }))
-        ]
+        pendingTickets: ticketsRes.rows[0].c
       }
     });
   },
 
-  verifyPartner: (req, res) => {
-    const { status } = req.body; // approved or rejected
-    const updated = db.update('partners', req.params.id, { status });
-    res.json({ success: true, message: `Partner ${status}`, partner: updated });
-  },
+  getAllData: async (req, res) => {
+    const [users, partners, rides, parcels, foodOrders, restaurants, pricingRules, payouts, supportTickets, coupons, banners] =
+      await Promise.all([
+        query('SELECT * FROM users'),
+        query('SELECT * FROM partners'),
+        query('SELECT * FROM rides ORDER BY created_at DESC LIMIT 100'),
+        query('SELECT * FROM parcels ORDER BY created_at DESC LIMIT 100'),
+        query('SELECT * FROM food_orders ORDER BY created_at DESC LIMIT 100'),
+        query('SELECT * FROM restaurants'),
+        query('SELECT * FROM pricing_rules'),
+        query('SELECT * FROM payouts ORDER BY created_at DESC'),
+        query('SELECT * FROM support_tickets ORDER BY created_at DESC'),
+        query('SELECT * FROM coupons'),
+        query('SELECT * FROM banners')
+      ]);
 
-  getAllData: (req, res) => {
     res.json({
       success: true,
-      users: db.get('users'),
-      partners: db.get('partners'),
-      rides: db.get('rides'),
-      parcels: db.get('parcels'),
-      pickdrops: db.get('pickdrops'),
-      restaurants: db.get('restaurants'),
-      menuItems: db.get('menuItems'),
-      foodOrders: db.get('foodOrders'),
-      pricingRules: db.get('pricingRules'),
-      coupons: db.get('coupons'),
-      payouts: db.get('payouts'),
-      supportTickets: db.get('supportTickets'),
-      banners: db.get('banners'),
-      settings: db.data.settings
+      data: {
+        users: users.rows,
+        partners: partners.rows,
+        rides: rides.rows,
+        parcels: parcels.rows,
+        foodOrders: foodOrders.rows,
+        restaurants: restaurants.rows,
+        pricingRules: pricingRules.rows,
+        payouts: payouts.rows,
+        supportTickets: supportTickets.rows,
+        coupons: coupons.rows,
+        banners: banners.rows
+      }
     });
   },
 
-  updatePricing: (req, res) => {
-    const { id, baseFare, perKmRate, surgeMultiplier, commissionPercent } = req.body;
-    const updated = db.update('pricingRules', id, { baseFare, perKmRate, surgeMultiplier, commissionPercent });
-    res.json({ success: true, pricingRule: updated });
+  verifyPartner: async (req, res) => {
+    const { id } = req.params;
+    const { status } = req.body;
+    const { rows } = await query('UPDATE partners SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *', [status, id]);
+    if (!rows[0]) return res.status(404).json({ success: false, message: 'Partner not found' });
+    res.json({ success: true, partner: rows[0] });
   },
 
-  updatePayout: (req, res) => {
-    const { status } = req.body; // approved, rejected
-    const updated = db.update('payouts', req.params.id, {
-      status,
-      processedAt: new Date().toISOString()
-    });
-    res.json({ success: true, payout: updated });
+  updatePricing: async (req, res) => {
+    const { id, baseFare, perKmRate, surgeMultiplier } = req.body;
+    const { rows } = await query(
+      `UPDATE pricing_rules
+       SET base_fare = COALESCE($1, base_fare),
+           per_km_rate = COALESCE($2, per_km_rate),
+           surge_multiplier = COALESCE($3, surge_multiplier),
+           updated_at = NOW()
+       WHERE id = $4 RETURNING *`,
+      [baseFare ?? null, perKmRate ?? null, surgeMultiplier ?? null, id]
+    );
+    res.json({ success: true, rule: rows[0] });
   },
 
-  broadcastNotification: (req, res) => {
-    const { title, message, target = 'all' } = req.body;
-    const notification = {
-      id: `notif_${Date.now()}`,
-      title,
-      message,
-      target,
-      sentAt: new Date().toISOString()
-    };
-    db.insert('notifications', notification);
-    res.json({ success: true, message: `Broadcast sent to ${target}`, notification });
+  updatePayout: async (req, res) => {
+    const { rows } = await query(
+      'UPDATE payouts SET status = $1, processed_at = NOW(), updated_at = NOW() WHERE id = $2 RETURNING *',
+      [req.body.status, req.params.id]
+    );
+    res.json({ success: true, payout: rows[0] });
+  },
+
+  broadcastNotification: async (req, res) => {
+    const { title, message, targetRole = 'all' } = req.body;
+    const { rows } = await query(
+      `INSERT INTO notifications (id, title, message, target_role)
+       VALUES ($1,$2,$3,$4) RETURNING *`,
+      [`ntf_${uuidv4().slice(0, 8)}`, title, message, targetRole]
+    );
+    res.json({ success: true, notification: rows[0] });
   }
 };
 
 // --- WALLET CONTROLLERS ---
 export const walletController = {
-  getBalance: (req, res) => {
-    const user = db.findById('users', 'usr_srilatha');
-    const transactions = db.filter('transactions', t => t.entityId === 'usr_srilatha');
+  getBalance: async (req, res) => {
+    const userId = req.query.userId || 'usr_srilatha';
+    const [userRes, txRes] = await Promise.all([
+      query('SELECT wallet_balance FROM users WHERE id = $1 LIMIT 1', [userId]),
+      query('SELECT * FROM transactions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50', [userId])
+    ]);
     res.json({
       success: true,
-      balance: user?.walletBalance || 850,
-      transactions
+      balance: userRes.rows[0] ? Number(userRes.rows[0].wallet_balance) : 850,
+      transactions: txRes.rows
     });
   },
 
-  addMoney: (req, res) => {
-    const { amount = 500, paymentMethod = 'UPI' } = req.body;
-    const user = db.findById('users', 'usr_srilatha');
-    const newBalance = (user?.walletBalance || 0) + Number(amount);
-    db.update('users', 'usr_srilatha', { walletBalance: newBalance });
-
-    const txn = {
-      id: `txn_${Date.now()}`,
-      entityType: 'user',
-      entityId: 'usr_srilatha',
-      type: 'credit',
-      amount: Number(amount),
-      title: `Top-up via ${paymentMethod}`,
-      status: 'success',
-      date: new Date().toISOString().split('T')[0]
-    };
-    db.insert('transactions', txn);
-
-    res.json({ success: true, balance: newBalance, transaction: txn });
+  addMoney: async (req, res) => {
+    const { userId = 'usr_srilatha', amount = 500 } = req.body;
+    const amt = Number(amount);
+    const result = await withTransaction(async (client) => {
+      const { rows: uRows } = await client.query(
+        'UPDATE users SET wallet_balance = wallet_balance + $1, updated_at = NOW() WHERE id = $2 RETURNING wallet_balance',
+        [amt, userId]
+      );
+      const { rows: txRows } = await client.query(
+        `INSERT INTO transactions (id, user_id, type, title, amount, status, date)
+         VALUES ($1,$2,'credit','Wallet Top-up via UPI',$3,'paid',$4) RETURNING *`,
+        [`tx_${uuidv4().slice(0, 8)}`, userId, amt, new Date().toLocaleDateString('en-IN')]
+      );
+      return {
+        balance: uRows[0] ? Number(uRows[0].wallet_balance) : amt,
+        transaction: txRows[0]
+      };
+    });
+    res.json({ success: true, ...result });
   }
 };
 
-// --- CMS & COMMON CONTROLLERS ---
+// --- CMS & SUPPORT CONTROLLERS ---
 export const cmsController = {
-  getBanners: (req, res) => {
-    res.json({ success: true, banners: db.get('banners') });
+  getBanners: async (req, res) => {
+    const { rows } = await query('SELECT * FROM banners WHERE active = TRUE');
+    res.json({ success: true, banners: rows });
   },
 
-  getCoupons: (req, res) => {
-    res.json({ success: true, coupons: db.get('coupons').filter(c => c.active) });
+  getCoupons: async (req, res) => {
+    const { rows } = await query('SELECT * FROM coupons WHERE active = TRUE');
+    res.json({ success: true, coupons: rows });
   },
 
-  submitTicket: (req, res) => {
-    const { subject, category, message, userId = 'usr_srilatha', userName = 'Sri Latha' } = req.body;
-    const ticket = {
-      id: `tkt_${Date.now()}`,
-      userId,
-      userName,
-      subject,
-      category,
-      message,
-      status: 'open',
-      createdAt: new Date().toISOString()
-    };
-    db.insert('supportTickets', ticket);
-    res.json({ success: true, message: 'Ticket raised successfully. Our support team will respond shortly.', ticket });
+  submitTicket: async (req, res) => {
+    const { userId = 'usr_srilatha', userName = 'Sri Latha', category = 'General', subject, message, orderId } = req.body;
+    const { rows } = await query(
+      `INSERT INTO support_tickets (id, user_id, user_name, category, order_id, subject, message, status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'open') RETURNING *`,
+      [`tkt_${uuidv4().slice(0, 8)}`, userId, userName, category, orderId || null, subject, message]
+    );
+    res.json({ success: true, ticket: rows[0] });
   }
 };

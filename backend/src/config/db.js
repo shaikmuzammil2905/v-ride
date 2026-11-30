@@ -1,122 +1,64 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import pg from 'pg';
+import dotenv from 'dotenv';
 
+dotenv.config();
+
+const { Pool } = pg;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DATA_DIR = path.resolve(__dirname, '../../data');
-const DB_FILE = path.join(DATA_DIR, 'vride_db.json');
+const SCHEMA_FILE = path.join(__dirname, 'schema.sql');
 
-// Ensure data directory exists
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
+const useSsl =
+  process.env.PGSSL === 'true' ||
+  process.env.NODE_ENV === 'production' ||
+  (process.env.DATABASE_URL || '').includes('rds.amazonaws.com');
 
-class Database {
-  constructor() {
-    this.data = {
-      users: [],
-      partners: [],
-      rides: [],
-      parcels: [],
-      pickdrops: [],
-      restaurants: [],
-      menuItems: [],
-      foodOrders: [],
-      transactions: [],
-      coupons: [],
-      supportTickets: [],
-      pricingRules: [],
-      payouts: [],
-      banners: [],
-      notifications: [],
-      authAccounts: [],
-      otpRecords: [],
-      passwordResets: [],
-      auditLogs: [],
-      vendorCategories: [],
-      vendorOffers: [],
-      vendorReviews: [],
-      vendorStaff: [],
-      sosEvents: [],
-      onboardingApplications: [],
-      settings: {}
+const poolConfig = process.env.DATABASE_URL
+  ? {
+      connectionString: process.env.DATABASE_URL,
+      ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {})
+    }
+  : {
+      host: process.env.PGHOST || '127.0.0.1',
+      port: Number(process.env.PGPORT || 5432),
+      database: process.env.PGDATABASE || 'vride_db',
+      user: process.env.PGUSER || 'postgres',
+      password: process.env.PGPASSWORD || 'postgres',
+      ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {})
     };
-    this.init();
-  }
 
-  init() {
-    if (fs.existsSync(DB_FILE)) {
-      try {
-        const fileContent = fs.readFileSync(DB_FILE, 'utf-8');
-        this.data = JSON.parse(fileContent);
-      } catch (err) {
-        console.error('Error reading DB file, reinitializing:', err.message);
-        this.save();
-      }
-    } else {
-      this.save();
-    }
-  }
+export const pool = new Pool(poolConfig);
 
-  save() {
-    try {
-      fs.writeFileSync(DB_FILE, JSON.stringify(this.data, null, 2), 'utf-8');
-    } catch (err) {
-      console.error('Error saving DB file:', err.message);
-    }
-  }
+pool.on('error', (err) => {
+  console.error('Unexpected PostgreSQL pool error:', err.message);
+});
 
-  get(table) {
-    if (!this.data[table]) {
-      this.data[table] = [];
-    }
-    return this.data[table];
-  }
+export async function query(text, params = []) {
+  return pool.query(text, params);
+}
 
-  findById(table, id) {
-    const list = this.get(table);
-    return list.find(item => String(item.id) === String(id));
-  }
-
-  filter(table, predicate) {
-    return this.get(table).filter(predicate);
-  }
-
-  insert(table, item) {
-    const list = this.get(table);
-    list.unshift(item);
-    this.save();
-    return item;
-  }
-
-  update(table, id, updates) {
-    const list = this.get(table);
-    const index = list.findIndex(item => String(item.id) === String(id));
-    if (index !== -1) {
-      list[index] = { ...list[index], ...updates, updatedAt: new Date().toISOString() };
-      this.save();
-      return list[index];
-    }
-    return null;
-  }
-
-  delete(table, id) {
-    const list = this.get(table);
-    const index = list.findIndex(item => String(item.id) === String(id));
-    if (index !== -1) {
-      const removed = list.splice(index, 1);
-      this.save();
-      return removed[0];
-    }
-    return null;
-  }
-
-  reset(newData) {
-    this.data = newData;
-    this.save();
+export async function withTransaction(callback) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await callback(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
   }
 }
 
-export const db = new Database();
-export default db;
+export async function initSchema() {
+  const sql = fs.readFileSync(SCHEMA_FILE, 'utf-8');
+  await pool.query(sql);
+  console.log('PostgreSQL (RDS) schema initialized.');
+}
+
+export default { pool, query, withTransaction, initSchema };

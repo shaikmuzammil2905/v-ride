@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import Razorpay from 'razorpay';
 import { v4 as uuidv4 } from 'uuid';
-import db from '../config/db.js';
+import { query, withTransaction } from '../config/db.js';
 import {
   uploadBufferToS3,
   listS3Media,
@@ -33,15 +33,14 @@ export const mediaController = {
         folder
       });
 
-      const record = {
-        id: 'med_' + uuidv4().slice(0, 8),
-        ...result,
-        uploadedBy: req.body.uploadedBy || 'admin',
-        createdAt: new Date().toISOString()
-      };
-      db.insert('mediaAssets', record);
+      const id = 'med_' + uuidv4().slice(0, 8);
+      const { rows } = await query(
+        `INSERT INTO media_assets (id, key, url, folder, mime_type, size, uploaded_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+        [id, result.key, result.url, folder, req.file.mimetype, req.file.size, req.body.uploadedBy || 'admin']
+      );
 
-      return res.json({ success: true, data: record });
+      return res.json({ success: true, data: { ...result, ...rows[0] } });
     } catch (err) {
       console.error('S3 upload error:', err);
       return res.status(500).json({ success: false, message: err.message || 'S3 upload failed' });
@@ -66,8 +65,7 @@ export const mediaController = {
         return res.status(400).json({ success: false, message: 'S3 object key is required' });
       }
       await deleteS3Object(key);
-      const existing = db.get('mediaAssets').find((m) => m.key === key);
-      if (existing) db.delete('mediaAssets', existing.id);
+      await query('DELETE FROM media_assets WHERE key = $1', [key]);
       return res.json({ success: true, message: 'Deleted from S3', key });
     } catch (err) {
       console.error('S3 delete error:', err);
@@ -115,30 +113,26 @@ export const paymentController = {
       }
 
       const order = await client.orders.create({
-        amount: Math.round(numericAmount * 100), // paise
+        amount: Math.round(numericAmount * 100),
         currency: 'INR',
         receipt: `vride_${Date.now()}`,
         notes: { purpose, userId, ...meta }
       });
 
-      const tx = {
-        id: 'tx_' + uuidv4().slice(0, 8),
-        userId,
-        type: purpose === 'wallet_topup' ? 'credit' : 'debit',
-        title: meta.title || (purpose === 'wallet_topup' ? 'Wallet Top-up via Razorpay' : 'V RIDE Order Payment'),
-        amount: numericAmount,
-        razorpayOrderId: order.id,
-        status: 'created',
-        date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
-        createdAt: new Date().toISOString()
-      };
-      db.insert('transactions', tx);
+      const txId = 'tx_' + uuidv4().slice(0, 8);
+      const dateStr = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+      const title = meta.title || (purpose === 'wallet_topup' ? 'Wallet Top-up via Razorpay' : 'V RIDE Order Payment');
+      const { rows } = await query(
+        `INSERT INTO transactions (id, user_id, type, title, amount, razorpay_order_id, status, date)
+         VALUES ($1,$2,$3,$4,$5,$6,'created',$7) RETURNING *`,
+        [txId, userId, purpose === 'wallet_topup' ? 'credit' : 'debit', title, numericAmount, order.id, dateStr]
+      );
 
       return res.json({
         success: true,
         keyId: process.env.RAZORPAY_KEY_ID,
         order,
-        transaction: tx
+        transaction: rows[0]
       });
     } catch (err) {
       console.error('Razorpay createOrder error:', err);
@@ -146,7 +140,7 @@ export const paymentController = {
     }
   },
 
-  verifyPayment: (req, res) => {
+  verifyPayment: async (req, res) => {
     try {
       const {
         razorpay_order_id,
@@ -167,31 +161,31 @@ export const paymentController = {
         .update(`${razorpay_order_id}|${razorpay_payment_id}`)
         .digest('hex');
 
-      const isValid = expectedSignature === razorpay_signature;
-      if (!isValid) {
+      if (expectedSignature !== razorpay_signature) {
         return res.status(400).json({ success: false, message: 'Invalid Razorpay payment signature' });
       }
 
-      // Update transaction status
-      const allTx = db.get('transactions');
-      const existingTx = allTx.find((t) => t.razorpayOrderId === razorpay_order_id);
-      if (existingTx) {
-        db.update('transactions', existingTx.id, {
-          status: 'paid',
-          razorpayPaymentId: razorpay_payment_id
-        });
-      }
+      const updatedBalance = await withTransaction(async (client) => {
+        const { rows: txRows } = await client.query(
+          `UPDATE transactions SET status = 'paid', razorpay_payment_id = $1, updated_at = NOW()
+           WHERE razorpay_order_id = $2 RETURNING *`,
+          [razorpay_payment_id, razorpay_order_id]
+        );
+        const existingTx = txRows[0];
 
-      // Credit user wallet if wallet top-up
-      let updatedBalance = null;
-      if (purpose === 'wallet_topup') {
-        const user = db.findById('users', userId);
-        const creditAmt = Number(amount || existingTx?.amount || 0);
-        if (user && creditAmt > 0) {
-          updatedBalance = (user.walletBalance || 0) + creditAmt;
-          db.update('users', userId, { walletBalance: updatedBalance });
+        if (purpose === 'wallet_topup') {
+          const creditAmt = Number(amount || existingTx?.amount || 0);
+          if (creditAmt > 0) {
+            const { rows: userRows } = await client.query(
+              `UPDATE users SET wallet_balance = wallet_balance + $1, updated_at = NOW()
+               WHERE id = $2 RETURNING wallet_balance`,
+              [creditAmt, userId]
+            );
+            return userRows[0] ? Number(userRows[0].wallet_balance) : null;
+          }
         }
-      }
+        return null;
+      });
 
       return res.json({
         success: true,
@@ -206,74 +200,115 @@ export const paymentController = {
     }
   },
 
-  listTransactions: (req, res) => {
-    return res.json({ success: true, data: db.get('transactions') });
+  listTransactions: async (req, res) => {
+    const { rows } = await query('SELECT * FROM transactions ORDER BY created_at DESC LIMIT 100');
+    return res.json({ success: true, data: rows });
   }
 };
 
 // =====================================================================
-// 3. FULL CRUD MANAGEMENT CONTROLLERS (ADMIN, PARTNER, SUPPORT)
+// 3. POSTGRESQL CRUD MANAGEMENT CONTROLLERS (ADMIN, PARTNER, SUPPORT)
 // =====================================================================
-const makeCrud = (tableName, idPrefix) => ({
-  list: (req, res) => res.json({ success: true, data: db.get(tableName) }),
-  create: (req, res) => {
-    const item = {
-      id: `${idPrefix}_${uuidv4().slice(0, 8)}`,
-      ...req.body,
-      createdAt: new Date().toISOString()
-    };
-    db.insert(tableName, item);
-    return res.json({ success: true, data: item });
+const toSnake = (key) => key.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`);
+
+const makePgCrud = (tableName, idPrefix, columnMap) => ({
+  list: async (req, res) => {
+    const { rows } = await query(`SELECT * FROM ${tableName} ORDER BY created_at DESC`);
+    return res.json({ success: true, data: rows });
   },
-  update: (req, res) => {
-    const updated = db.update(tableName, req.params.id, req.body);
-    if (!updated) return res.status(404).json({ success: false, message: `${tableName} item not found` });
-    return res.json({ success: true, data: updated });
+  create: async (req, res) => {
+    const id = `${idPrefix}_${uuidv4().slice(0, 8)}`;
+    const cols = ['id'];
+    const vals = [id];
+    const placeholders = ['$1'];
+
+    for (const [key, value] of Object.entries(req.body || {})) {
+      const col = columnMap[key] || toSnake(key);
+      if (columnMap._allowed.includes(col)) {
+        cols.push(col);
+        vals.push(typeof value === 'object' && value !== null ? JSON.stringify(value) : value);
+        placeholders.push(`$${vals.length}`);
+      }
+    }
+
+    const { rows } = await query(
+      `INSERT INTO ${tableName} (${cols.join(', ')}) VALUES (${placeholders.join(', ')}) RETURNING *`,
+      vals
+    );
+    return res.json({ success: true, data: rows[0] });
   },
-  remove: (req, res) => {
-    const deleted = db.delete(tableName, req.params.id);
-    if (!deleted) return res.status(404).json({ success: false, message: `${tableName} item not found` });
-    return res.json({ success: true, data: deleted });
+  update: async (req, res) => {
+    const sets = [];
+    const vals = [];
+    for (const [key, value] of Object.entries(req.body || {})) {
+      const col = columnMap[key] || toSnake(key);
+      if (columnMap._allowed.includes(col)) {
+        vals.push(typeof value === 'object' && value !== null ? JSON.stringify(value) : value);
+        sets.push(`${col} = $${vals.length}`);
+      }
+    }
+    if (sets.length === 0) {
+      const { rows } = await query(`SELECT * FROM ${tableName} WHERE id = $1`, [req.params.id]);
+      return res.json({ success: true, data: rows[0] });
+    }
+    vals.push(req.params.id);
+    const { rows } = await query(
+      `UPDATE ${tableName} SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $${vals.length} RETURNING *`,
+      vals
+    );
+    if (!rows[0]) return res.status(404).json({ success: false, message: `${tableName} item not found` });
+    return res.json({ success: true, data: rows[0] });
+  },
+  remove: async (req, res) => {
+    const { rows } = await query(`DELETE FROM ${tableName} WHERE id = $1 RETURNING *`, [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ success: false, message: `${tableName} item not found` });
+    return res.json({ success: true, data: rows[0] });
   }
 });
 
-export const usersCrud = makeCrud('users', 'usr');
-export const partnersCrud = makeCrud('partners', 'ptn');
-export const restaurantsCrud = makeCrud('restaurants', 'rest');
-export const menuItemsCrud = makeCrud('menuItems', 'menu');
-export const bannersCrud = makeCrud('banners', 'bnr');
-export const couponsCrud = makeCrud('coupons', 'cpn');
-export const pricingCrud = makeCrud('pricingRules', 'prc');
-export const payoutsCrud = makeCrud('payouts', 'pay');
-export const ticketsCrud = makeCrud('supportTickets', 'tkt');
+export const usersCrud = makePgCrud('users', 'usr', { _allowed: ['name', 'phone', 'email', 'avatar', 'role', 'wallet_balance', 'saved_addresses'] });
+export const partnersCrud = makePgCrud('partners', 'ptn', { _allowed: ['name', 'phone', 'email', 'city', 'vehicle_type', 'vehicle_model', 'vehicle_number', 'is_online', 'status', 'wallet_balance', 'cash_collected', 'rating', 'total_trips'] });
+export const restaurantsCrud = makePgCrud('restaurants', 'rest', { _allowed: ['name', 'owner', 'phone', 'email', 'address', 'area', 'city', 'cuisine', 'cuisines', 'is_open', 'is_featured', 'status', 'delivery_fee', 'min_order', 'rating'] });
+export const menuItemsCrud = makePgCrud('menu_items', 'menu', { _allowed: ['restaurant_id', 'name', 'description', 'price', 'original_price', 'is_veg', 'category', 'image', 'prep_time', 'is_available', 'variants', 'addons'] });
+export const bannersCrud = makePgCrud('banners', 'bnr', { _allowed: ['title', 'subtitle', 'button_text', 'code', 'service', 'image', 'active'] });
+export const couponsCrud = makePgCrud('coupons', 'cpn', { _allowed: ['code', 'title', 'description', 'discount_type', 'discount_value', 'min_order', 'max_discount', 'active'] });
+export const pricingCrud = makePgCrud('pricing_rules', 'prc', { _allowed: ['service', 'name', 'base_fare', 'per_km_rate', 'waiting_rate_per_min', 'min_fare', 'surge_multiplier', 'commission_percent'] });
+export const payoutsCrud = makePgCrud('payouts', 'pay', { _allowed: ['partner_id', 'partner_name', 'type', 'amount', 'bank_account', 'ifsc', 'status'] });
+export const ticketsCrud = makePgCrud('support_tickets', 'tkt', { _allowed: ['user_id', 'user_name', 'role', 'category', 'order_id', 'subject', 'message', 'priority', 'status'] });
 
 export const ordersManagementController = {
-  listAll: (req, res) => {
+  listAll: async (req, res) => {
+    const [ridesRes, foodRes, parcelsRes] = await Promise.all([
+      query('SELECT * FROM rides ORDER BY created_at DESC LIMIT 100'),
+      query('SELECT * FROM food_orders ORDER BY created_at DESC LIMIT 100'),
+      query('SELECT * FROM parcels ORDER BY created_at DESC LIMIT 100')
+    ]);
     return res.json({
       success: true,
       data: {
-        rides: db.get('rides'),
-        foodOrders: db.get('foodOrders'),
-        parcels: db.get('parcels')
+        rides: ridesRes.rows,
+        foodOrders: foodRes.rows,
+        parcels: parcelsRes.rows
       }
     });
   },
-  updateOrder: (req, res) => {
+  updateOrder: async (req, res) => {
     const { type, id } = req.params;
-    const tableMap = { ride: 'rides', food: 'foodOrders', parcel: 'parcels' };
+    const tableMap = { ride: 'rides', food: 'food_orders', parcel: 'parcels' };
     const table = tableMap[type];
     if (!table) return res.status(400).json({ success: false, message: 'Invalid order type' });
-    const updated = db.update(table, id, req.body);
-    if (!updated) return res.status(404).json({ success: false, message: 'Order not found' });
-    return res.json({ success: true, data: updated });
+    const { status } = req.body;
+    const { rows } = await query(`UPDATE ${table} SET status = COALESCE($1, status), updated_at = NOW() WHERE id = $2 RETURNING *`, [status || null, id]);
+    if (!rows[0]) return res.status(404).json({ success: false, message: 'Order not found' });
+    return res.json({ success: true, data: rows[0] });
   },
-  deleteOrder: (req, res) => {
+  deleteOrder: async (req, res) => {
     const { type, id } = req.params;
-    const tableMap = { ride: 'rides', food: 'foodOrders', parcel: 'parcels' };
+    const tableMap = { ride: 'rides', food: 'food_orders', parcel: 'parcels' };
     const table = tableMap[type];
     if (!table) return res.status(400).json({ success: false, message: 'Invalid order type' });
-    const deleted = db.delete(table, id);
-    if (!deleted) return res.status(404).json({ success: false, message: 'Order not found' });
-    return res.json({ success: true, data: deleted });
+    const { rows } = await query(`DELETE FROM ${table} WHERE id = $1 RETURNING *`, [id]);
+    if (!rows[0]) return res.status(404).json({ success: false, message: 'Order not found' });
+    return res.json({ success: true, data: rows[0] });
   }
 };
