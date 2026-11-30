@@ -174,6 +174,57 @@ export const riderPanelController = {
     }
   },
 
+  updateLocation: async (req, res) => {
+    try {
+      const riderId = req.params.id || req.authUser?.id || 'ptn_ramesh';
+      const { lat, lng, orderId = null, address = '' } = req.body;
+      if (lat === undefined || lng === undefined) {
+        return res.status(400).json({ success: false, message: 'lat and lng are required' });
+      }
+      const locObj = {
+        lat: Number(lat),
+        lng: Number(lng),
+        address: address || `GPS (${Number(lat).toFixed(4)}, ${Number(lng).toFixed(4)})`,
+        updatedAt: new Date().toISOString()
+      };
+      await query(
+        'UPDATE partners SET location = $1::jsonb, gps = $1::jsonb, updated_at = NOW() WHERE id = $2',
+        [JSON.stringify(locObj), riderId]
+      );
+      await query(
+        'INSERT INTO rider_tracking_history (id, rider_id, lat, lng, order_id) VALUES ($1,$2,$3,$4,$5)',
+        ['trk_' + uuidv4().slice(0, 8), riderId, Number(lat), Number(lng), orderId]
+      );
+      return res.json({ success: true, location: locObj });
+    } catch (err) {
+      console.error('Update rider location error:', err);
+      return res.status(500).json({ success: false, message: 'Failed to update rider location' });
+    }
+  },
+
+  getActiveTracking: async (req, res) => {
+    try {
+      const { rows: riders } = await query(
+        `SELECT id, name, phone, vehicle_type, vehicle_number, is_online, status, location, gps, updated_at
+         FROM partners
+         WHERE status = 'approved'
+         ORDER BY is_online DESC, updated_at DESC`
+      );
+      const { rows: activeRides } = await query(
+        "SELECT id, user_name, pickup_location, drop_location, partner_id, assigned_rider_id, status FROM rides WHERE status IN ('accepted','arrived_at_pickup','in_progress','searching') ORDER BY created_at DESC LIMIT 30"
+      );
+      const { rows: activeFood } = await query(
+        "SELECT id, restaurant_name, delivery_address, partner_id, assigned_rider_id, status FROM food_orders WHERE status IN ('placed','accepted','preparing','ready','accepted_by_rider','picked_up','arriving') ORDER BY created_at DESC LIMIT 30"
+      );
+      return res.json({
+        success: true,
+        data: { riders, activeRides, activeFood }
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: 'Failed to load live tracking' });
+    }
+  },
+
   updateProfile: async (req, res) => {
     try {
       const riderId = req.params.id || 'ptn_ramesh';

@@ -149,8 +149,48 @@ export const DEFAULT_HYDERABAD_DATA = {
   }
 };
 
-export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const rawEnvUrl = import.meta.env.VITE_API_URL;
+export const API_BASE_URL =
+  import.meta.env.PROD && (!rawEnvUrl || rawEnvUrl.includes('localhost'))
+    ? '/api'
+    : (rawEnvUrl || 'http://localhost:5000/api');
 export const RAZORPAY_PUBLIC_TEST_KEY = import.meta.env.VITE_RAZORPAY_KEY_ID || 'rzp_test_U3xoeEyAqeaQ9Y';
+
+// Strict API helper that surfaces backend errors and never fakes success
+export async function strictApiRequest(endpoint, options = {}) {
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), options.timeout || 12000);
+    const isFormData = options.body instanceof FormData;
+    const token = typeof window !== 'undefined' ? localStorage.getItem('vride_auth_token') : null;
+    const authHeader = token ? { Authorization: `Bearer ${token}` } : {};
+    const res = await fetch(`${API_BASE_URL}${endpoint}`, {
+      ...options,
+      signal: controller.signal,
+      headers: isFormData
+        ? { ...authHeader, ...options.headers }
+        : { 'Content-Type': 'application/json', ...authHeader, ...options.headers }
+    });
+    clearTimeout(timeoutId);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        success: false,
+        status: res.status,
+        message: data?.message || `Server returned error (${res.status})`
+      };
+    }
+    return data;
+  } catch (err) {
+    return {
+      success: false,
+      networkError: true,
+      message: err?.name === 'AbortError'
+        ? 'Request timed out. Please try again.'
+        : 'Unable to reach backend server. Please verify API/database connection.'
+    };
+  }
+}
 
 // Helper to make API calls with graceful fallback
 export async function apiRequest(endpoint, options = {}) {

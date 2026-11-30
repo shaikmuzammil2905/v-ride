@@ -39,6 +39,10 @@ export const PartnerLoginPage = () => {
     }
 
     loginWithSession(res.token, res.user);
+    if (res.user.status && res.user.status !== 'approved') {
+      navigate('/application-status', { replace: true });
+      return;
+    }
     navigate(getDashboardPathForRole(res.user.role), { replace: true });
   };
 

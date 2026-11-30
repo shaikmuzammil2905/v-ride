@@ -3,60 +3,13 @@ import {
   Store, Bike, ArrowLeft, CheckCircle2, MapPin, Upload,
   FileText, Building2, User, ShieldCheck, Search
 } from 'lucide-react';
-import { apiRequest, detectCurrentGpsWithAddress } from '../../services/api';
-
-const saveLocalOnboardingFallback = (type, payload, responseData) => {
-  try {
-    const key = type === 'restaurant' ? 'vride_onboarding_restaurants' : 'vride_onboarding_riders';
-    const existing = JSON.parse(localStorage.getItem(key) || '[]');
-    const record = responseData || {
-      id: (type === 'restaurant' ? 'RST_' : 'RDR_') + Date.now().toString().slice(-6),
-      applicationId: (type === 'restaurant' ? 'APP_RST_' : 'APP_RDR_') + Date.now().toString().slice(-6),
-      name: type === 'restaurant' ? payload.restaurantName : payload.fullName,
-      owner: payload.ownerName,
-      phone: payload.mobile,
-      email: payload.email,
-      area: payload.area || payload.preferredLocation || 'Hyderabad',
-      city: payload.city || 'Hyderabad',
-      cuisine: payload.cuisines || 'Multi Cuisine',
-      vehicle: payload.vehicleType || 'Bike',
-      vehicleNo: payload.vehicleNumber || '',
-      services: payload.services || ['Food Delivery', 'Parcel Delivery', 'Customer Pick & Drop'],
-      docs:
-        type === 'restaurant'
-          ? [
-              `FSSAI: ${payload.fssaiNumber || 'Submitted'}`,
-              `PAN: ${payload.panNumber || 'Submitted'}`,
-              `GST: ${payload.gstNumber || 'N/A'}`,
-              `Bank: ${payload.bankName || 'Submitted'}`
-            ]
-          : [
-              `Driving Licence: ${payload.drivingLicenseNumber || 'Submitted'}`,
-              `Vehicle RC: ${payload.rcNumber || payload.vehicleNumber || 'Submitted'}`,
-              `Insurance: ${payload.insuranceNumber || 'Submitted'}`,
-              `ID/PAN: ${payload.idProofNumber || 'Submitted'}`
-            ],
-      bankDetails: {
-        accountHolder: payload.accountHolder,
-        bankName: payload.bankName,
-        accountNumberMasked: payload.accountNumber ? '••••' + String(payload.accountNumber).slice(-4) : '',
-        ifscCode: payload.ifscCode
-      },
-      appliedOn: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
-      status: 'pending',
-      rawApplication: payload
-    };
-    localStorage.setItem(key, JSON.stringify([record, ...existing]));
-    return record;
-  } catch {
-    return null;
-  }
-};
+import { strictApiRequest, uploadMediaToS3, detectCurrentGpsWithAddress } from '../../services/api';
 
 export const PartnerOnboarding = ({ onBackToLogin }) => {
   const [selectedType, setSelectedType] = useState(null); // null | 'restaurant' | 'rider' | 'track'
   const [submittedApp, setSubmittedApp] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [uploadingField, setUploadingField] = useState('');
   const [error, setError] = useState('');
 
   // Track Application Status state
@@ -160,6 +113,22 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
     });
   };
 
+  const handleFileUpload = async (formType, fieldNameKey, fieldUrlKey, file) => {
+    if (!file) return;
+    setUploadingField(fieldNameKey);
+    const res = await uploadMediaToS3(file, `onboarding/${formType}`);
+    setUploadingField('');
+    const url = res?.data?.url || '';
+    if (formType === 'restaurant') {
+      setRestForm((p) => ({ ...p, [fieldNameKey]: file.name, [fieldUrlKey]: url }));
+    } else {
+      setRiderForm((p) => ({ ...p, [fieldNameKey]: file.name, [fieldUrlKey]: url }));
+    }
+    if (!res?.success) {
+      setError(`Could not upload ${file.name} to S3 storage. Please try again.`);
+    }
+  };
+
   const handleRestaurantSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -168,17 +137,21 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
       return;
     }
     setLoading(true);
-    const res = await apiRequest('/onboarding/restaurant', {
+    const res = await strictApiRequest('/onboarding/restaurant', {
       method: 'POST',
       body: JSON.stringify(restForm),
-      timeout: 5000
+      timeout: 12000
     });
     setLoading(false);
 
-    const saved = saveLocalOnboardingFallback('restaurant', restForm, res?.data);
+    if (!res?.success) {
+      setError(res?.message || 'Failed to save restaurant application. Please try again.');
+      return;
+    }
+
     setSubmittedApp({
       type: 'Restaurant Owner',
-      applicationId: res?.applicationId || saved?.applicationId || 'APP_RST_' + Date.now().toString().slice(-6),
+      applicationId: res.applicationId,
       name: restForm.restaurantName,
       status: 'pending'
     });
@@ -192,17 +165,21 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
       return;
     }
     setLoading(true);
-    const res = await apiRequest('/onboarding/rider', {
+    const res = await strictApiRequest('/onboarding/rider', {
       method: 'POST',
       body: JSON.stringify(riderForm),
-      timeout: 5000
+      timeout: 12000
     });
     setLoading(false);
 
-    const saved = saveLocalOnboardingFallback('rider', riderForm, res?.data);
+    if (!res?.success) {
+      setError(res?.message || 'Failed to save rider application. Please try again.');
+      return;
+    }
+
     setSubmittedApp({
       type: 'Rider Partner',
-      applicationId: res?.applicationId || saved?.applicationId || 'APP_RDR_' + Date.now().toString().slice(-6),
+      applicationId: res.applicationId,
       name: riderForm.fullName,
       status: 'pending'
     });
@@ -212,26 +189,12 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
     e.preventDefault();
     setError('');
     setTrackResult(null);
-    const res = await apiRequest(`/onboarding/status?identifier=${encodeURIComponent(trackQuery)}`);
+    const res = await strictApiRequest(`/onboarding/status?identifier=${encodeURIComponent(trackQuery)}`);
     if (res?.success && res.data) {
       setTrackResult(res.data);
       return;
     }
-    // Check localStorage fallback
-    const allLocal = [
-      ...JSON.parse(localStorage.getItem('vride_onboarding_restaurants') || '[]'),
-      ...JSON.parse(localStorage.getItem('vride_onboarding_riders') || '[]')
-    ];
-    const q = trackQuery.trim().toLowerCase();
-    const match = allLocal.find(
-      (a) =>
-        a.applicationId?.toLowerCase() === q ||
-        a.id?.toLowerCase() === q ||
-        a.email?.toLowerCase() === q ||
-        String(a.phone || '').includes(q)
-    );
-    if (match) setTrackResult(match);
-    else setError('No onboarding application found for that ID, email, or mobile.');
+    setError(res?.message || 'No onboarding application found for that ID, email, or mobile.');
   };
 
   // Submitted Confirmation View
@@ -388,9 +351,9 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
           </div>
           <input type="password" placeholder="Create Login Password *" required minLength={6} value={restForm.password} onChange={(e) => setRestForm({ ...restForm, password: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
           <label className="flex items-center justify-between px-3 py-2 rounded-xl border border-dashed bg-white cursor-pointer">
-            <span className="text-[11px] text-gray-600">{restForm.ownerPhotoName || 'Upload Owner Profile Photo'}</span>
+            <span className="text-[11px] text-gray-600">{uploadingField === 'ownerPhotoName' ? 'Uploading...' : (restForm.ownerPhotoName || 'Upload Owner Profile Photo')}</span>
             <Upload className="w-3.5 h-3.5 text-gray-500" />
-            <input type="file" accept="image/*" className="hidden" onChange={(e) => setRestForm({ ...restForm, ownerPhotoName: e.target.files?.[0]?.name || '' })} />
+            <input type="file" accept="image/*" className="hidden" onChange={(e) => handleFileUpload('restaurant', 'ownerPhotoName', 'ownerPhotoUrl', e.target.files?.[0])} />
           </label>
         </div>
 
@@ -420,9 +383,9 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
             <input type="number" placeholder="Prep (min)" value={restForm.prepTime} onChange={(e) => setRestForm({ ...restForm, prepTime: e.target.value })} className="px-2.5 py-2 rounded-xl border bg-white font-semibold" />
           </div>
           <label className="flex items-center justify-between px-3 py-2 rounded-xl border border-dashed bg-white cursor-pointer">
-            <span className="text-[11px] text-gray-600">{restForm.restaurantLogoName || 'Upload Restaurant Logo & Photos'}</span>
+            <span className="text-[11px] text-gray-600">{uploadingField === 'restaurantLogoName' ? 'Uploading...' : (restForm.restaurantLogoName || 'Upload Restaurant Logo & Photos')}</span>
             <Upload className="w-3.5 h-3.5 text-gray-500" />
-            <input type="file" accept="image/*" className="hidden" onChange={(e) => setRestForm({ ...restForm, restaurantLogoName: e.target.files?.[0]?.name || '' })} />
+            <input type="file" accept="image/*" className="hidden" onChange={(e) => handleFileUpload('restaurant', 'restaurantLogoName', 'restaurantLogoUrl', e.target.files?.[0])} />
           </label>
         </div>
 
@@ -451,9 +414,9 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
             <input type="text" placeholder="IFSC Code *" required value={restForm.ifscCode} onChange={(e) => setRestForm({ ...restForm, ifscCode: e.target.value })} className="px-3 py-2 rounded-xl border bg-white font-semibold" />
           </div>
           <label className="flex items-center justify-between px-3 py-2 rounded-xl border border-dashed bg-white cursor-pointer">
-            <span className="text-[11px] text-gray-600">{restForm.bankProofName || 'Upload Cancelled Cheque / Bank Proof'}</span>
+            <span className="text-[11px] text-gray-600">{uploadingField === 'bankProofName' ? 'Uploading...' : (restForm.bankProofName || 'Upload Cancelled Cheque / Bank Proof')}</span>
             <Upload className="w-3.5 h-3.5 text-gray-500" />
-            <input type="file" className="hidden" onChange={(e) => setRestForm({ ...restForm, bankProofName: e.target.files?.[0]?.name || '' })} />
+            <input type="file" className="hidden" onChange={(e) => handleFileUpload('restaurant', 'bankProofName', 'bankProofUrl', e.target.files?.[0])} />
           </label>
         </div>
 
@@ -504,9 +467,9 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
         <input type="text" placeholder="Residential Address *" required value={riderForm.address} onChange={(e) => setRiderForm({ ...riderForm, address: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
         <input type="password" placeholder="Create Login Password *" required minLength={6} value={riderForm.password} onChange={(e) => setRiderForm({ ...riderForm, password: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
         <label className="flex items-center justify-between px-3 py-2 rounded-xl border border-dashed bg-white cursor-pointer">
-          <span className="text-[11px] text-gray-600">{riderForm.profilePhotoName || 'Upload Profile Photograph'}</span>
+          <span className="text-[11px] text-gray-600">{uploadingField === 'profilePhotoName' ? 'Uploading...' : (riderForm.profilePhotoName || 'Upload Profile Photograph')}</span>
           <Upload className="w-3.5 h-3.5 text-gray-500" />
-          <input type="file" accept="image/*" className="hidden" onChange={(e) => setRiderForm({ ...riderForm, profilePhotoName: e.target.files?.[0]?.name || '' })} />
+          <input type="file" accept="image/*" className="hidden" onChange={(e) => handleFileUpload('rider', 'profilePhotoName', 'profilePhotoUrl', e.target.files?.[0])} />
         </label>
       </div>
 
@@ -524,9 +487,9 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
         </div>
         <input type="text" placeholder="Vehicle Model (e.g. Honda Activa 6G) *" required value={riderForm.vehicleModel} onChange={(e) => setRiderForm({ ...riderForm, vehicleModel: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
         <label className="flex items-center justify-between px-3 py-2 rounded-xl border border-dashed bg-white cursor-pointer">
-          <span className="text-[11px] text-gray-600">{riderForm.vehiclePhotoName || 'Upload Vehicle Photograph'}</span>
+          <span className="text-[11px] text-gray-600">{uploadingField === 'vehiclePhotoName' ? 'Uploading...' : (riderForm.vehiclePhotoName || 'Upload Vehicle Photograph')}</span>
           <Upload className="w-3.5 h-3.5 text-gray-500" />
-          <input type="file" accept="image/*" className="hidden" onChange={(e) => setRiderForm({ ...riderForm, vehiclePhotoName: e.target.files?.[0]?.name || '' })} />
+          <input type="file" accept="image/*" className="hidden" onChange={(e) => handleFileUpload('rider', 'vehiclePhotoName', 'vehiclePhotoUrl', e.target.files?.[0])} />
         </label>
       </div>
 

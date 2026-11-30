@@ -22,10 +22,10 @@ const findAccountByIdentifier = async (identifier) => {
         OR LOWER(username) = $1
         OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(alt_emails) e WHERE LOWER(e) = $1)
         OR ($2 <> '' AND LENGTH($2) = 10 AND (
-            RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '\D', '', 'g'), 10) = $2
+            RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '\\D', '', 'g'), 10) = $2
             OR EXISTS (
               SELECT 1 FROM jsonb_array_elements_text(alt_phones) p
-              WHERE RIGHT(REGEXP_REPLACE(p, '\D', '', 'g'), 10) = $2
+              WHERE RIGHT(REGEXP_REPLACE(p, '\\D', '', 'g'), 10) = $2
             )
         ))
      LIMIT 1`,
@@ -51,8 +51,22 @@ const sanitizeAccount = async (account) => {
     city: account.city,
     vehicleType: account.vehicle_type,
     active: account.active,
-    status: account.status
+    status: account.status || (account.active ? 'approved' : 'pending'),
+    remarks: ''
   };
+
+  if ((account.role === 'rider' || account.role === 'vendor') && account.profile_id) {
+    const { rows: appRows } = await query(
+      'SELECT id, status, remarks, verification_history FROM onboarding_applications WHERE target_id = $1 LIMIT 1',
+      [account.profile_id]
+    );
+    if (appRows[0]) {
+      base.applicationId = appRows[0].id;
+      base.status = appRows[0].status || base.status;
+      base.remarks = appRows[0].remarks || '';
+      base.verificationHistory = appRows[0].verification_history || [];
+    }
+  }
 
   if (account.role === 'customer' && account.profile_id) {
     const { rows } = await query('SELECT * FROM users WHERE id = $1 LIMIT 1', [account.profile_id]);
@@ -81,6 +95,8 @@ const sanitizeAccount = async (account) => {
         name: partner.name,
         phone: partner.phone,
         email: partner.email,
+        status: partner.status || base.status,
+        remarks: partner.remarks || base.remarks,
         vehicleType: partner.vehicle_type || account.vehicle_type || 'bike',
         vehicleModel: partner.vehicle_model || 'Honda Activa 6G',
         vehicleNumber: partner.vehicle_number || 'TS 09 AB 4321',
@@ -98,7 +114,9 @@ const sanitizeAccount = async (account) => {
         ...base,
         id: rest.id,
         restaurantId: rest.id,
-        name: rest.name
+        name: rest.name,
+        status: rest.status || base.status,
+        remarks: rest.remarks || base.remarks
       };
     }
   }
@@ -149,8 +167,8 @@ export const requireAuth = async (req, res, next) => {
     const decoded = jwt.verify(token, JWT_SECRET);
     const { rows } = await query('SELECT * FROM auth_accounts WHERE id = $1 LIMIT 1', [decoded.accountId]);
     const account = rows[0];
-    if (!account || account.active === false) {
-      return res.status(401).json({ success: false, message: 'Session expired or account disabled.' });
+    if (!account) {
+      return res.status(401).json({ success: false, message: 'Session expired or account not found.' });
     }
     req.authAccount = account;
     req.authUser = await sanitizeAccount(account);
@@ -158,6 +176,22 @@ export const requireAuth = async (req, res, next) => {
   } catch {
     return res.status(401).json({ success: false, message: 'Invalid or expired authentication token.' });
   }
+};
+
+export const requireActiveAccount = (req, res, next) => {
+  if (!req.authAccount || !req.authUser) {
+    return res.status(401).json({ success: false, message: 'Authentication required.' });
+  }
+  if (req.authAccount.active === false || (req.authUser.status && req.authUser.status !== 'approved')) {
+    return res.status(403).json({
+      success: false,
+      code: 'ACCOUNT_NOT_APPROVED',
+      status: req.authUser.status || 'pending',
+      remarks: req.authUser.remarks || '',
+      message: `Operational access blocked. Account status is "${req.authUser.status || 'pending'}".`
+    });
+  }
+  return next();
 };
 
 export const requireRole = (...allowedRoles) => (req, res, next) => {
@@ -193,9 +227,6 @@ export const authSystemController = {
       if (!account) {
         return res.status(401).json({ success: false, message: 'No account found with this email, username, or mobile number.' });
       }
-      if (account.active === false) {
-        return res.status(403).json({ success: false, message: 'Your account is currently suspended or pending approval.' });
-      }
 
       const passwordValid = bcrypt.compareSync(String(password), account.password_hash || '');
       if (!passwordValid) {
@@ -215,9 +246,13 @@ export const authSystemController = {
         });
       }
 
+      if (account.status === 'suspended' && account.role !== 'rider' && account.role !== 'vendor') {
+        return res.status(403).json({ success: false, message: 'Your account is suspended. Contact V RIDE support.' });
+      }
+
       const token = issueToken(account);
       const user = await sanitizeAccount(account);
-      await logAuthAudit(user, 'User Login', `${account.role} via ${loginPortal || 'direct'}`);
+      await logAuthAudit(user, 'User Login', `${account.role} (${user.status}) via ${loginPortal || 'direct'}`);
 
       return res.json({ success: true, message: 'Login successful', token, user });
     } catch (err) {

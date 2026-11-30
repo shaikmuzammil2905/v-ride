@@ -6,7 +6,8 @@ import {
   CheckCircle2, Download, Phone, RefreshCw, LogOut
 } from 'lucide-react';
 import MapComponent from '../common/MapComponent';
-import { apiRequest } from '../../services/api';
+import AdminApprovalsModule from './AdminApprovalsModule';
+import { apiRequest, strictApiRequest } from '../../services/api';
 
 export const AdminDashboard = ({ onLogout }) => {
   const [activeNav, setActiveNav] = useState('dashboard');
@@ -100,95 +101,82 @@ export const AdminDashboard = ({ onLogout }) => {
   // Generic Add/Edit Modal
   const [modal, setModal] = useState({ open: false, type: '', data: {} });
 
+  const [onboardingApps, setOnboardingApps] = useState([]);
+
   const syncAll = async () => {
-    const [ticketsRes, adminsRes, auditRes, onboardRes] = await Promise.all([
+    const [ticketsRes, adminsRes, auditRes, onboardRes, trackingRes] = await Promise.all([
       apiRequest('/support/tickets'),
       apiRequest('/admin/accounts'),
       apiRequest('/admin/audit-logs'),
-      apiRequest('/admin/onboarding')
+      apiRequest('/admin/onboarding'),
+      apiRequest('/tracking/active')
     ]);
     if (ticketsRes?.success && ticketsRes.data?.length) setTickets(ticketsRes.data);
     if (adminsRes?.success && adminsRes.data?.length) setAdminAccounts(adminsRes.data);
     if (auditRes?.success && auditRes.data?.length) setAuditLogs(auditRes.data);
 
-    try {
-      const localRest = JSON.parse(localStorage.getItem('vride_onboarding_restaurants') || '[]');
-      const apiRest = onboardRes?.success ? (onboardRes.data?.restaurants || []) : [];
-      const mergedRest = [...apiRest, ...localRest];
-      if (mergedRest.length > 0) {
+    if (onboardRes?.success && onboardRes.data) {
+      setOnboardingApps(onboardRes.data.all || []);
+      const apiRest = onboardRes.data.restaurants || [];
+      if (apiRest.length > 0) {
         setRestaurants((prev) => {
           const seen = new Set(prev.map((x) => x.id));
-          const additions = mergedRest.filter((x) => !seen.has(x.id));
-          return [...additions, ...prev];
+          return [...apiRest.filter((x) => !seen.has(x.id)), ...prev];
         });
       }
-
-      const localRiders = JSON.parse(localStorage.getItem('vride_onboarding_riders') || '[]');
-      const apiRiders = onboardRes?.success ? (onboardRes.data?.riders || []) : [];
-      const mergedRiders = [...apiRiders, ...localRiders];
-      if (mergedRiders.length > 0) {
+      const apiRiders = onboardRes.data.riders || [];
+      if (apiRiders.length > 0) {
         setRiders((prev) => {
           const seen = new Set(prev.map((x) => x.id));
-          const additions = mergedRiders.filter((x) => !seen.has(x.id));
-          return [...additions, ...prev];
+          return [...apiRiders.filter((x) => !seen.has(x.id)), ...prev];
         });
       }
-    } catch {
-      // ignore localStorage parse errors
+    }
+
+    if (trackingRes?.success && trackingRes.data?.riders?.length) {
+      setRiders((prev) => {
+        const map = new Map(trackingRes.data.riders.map((r) => [r.id, r]));
+        return prev.map((r) => (map.has(r.id) ? { ...r, ...map.get(r.id) } : r));
+      });
     }
   };
 
   const handleOnboardingDecision = async (type, item, decision) => {
     const targetId = item.targetId || item.id;
-    await apiRequest(`/admin/onboarding/${type}/${targetId}/decision`, {
-      method: 'PUT',
-      body: JSON.stringify({ decision })
-    });
-
-    try {
-      const key = type === 'restaurant' ? 'vride_onboarding_restaurants' : 'vride_onboarding_riders';
-      const list = JSON.parse(localStorage.getItem(key) || '[]');
-      const updatedList = list.map((x) => (x.id === item.id || x.targetId === targetId ? { ...x, status: decision } : x));
-      localStorage.setItem(key, JSON.stringify(updatedList));
-
-      if (decision === 'approved' && item.rawApplication) {
-        const raw = item.rawApplication;
-        const customAccs = JSON.parse(localStorage.getItem('vride_local_accounts') || '[]');
-        const emailLower = String(raw.email || '').trim().toLowerCase();
-        if (emailLower && !customAccs.some((a) => a.email?.toLowerCase() === emailLower)) {
-          customAccs.unshift({
-            id: targetId,
-            accountId: 'auth_' + targetId,
-            restaurantId: type === 'restaurant' ? targetId : undefined,
-            name: type === 'restaurant' ? raw.restaurantName : raw.fullName,
-            username: emailLower.split('@')[0],
-            email: emailLower,
-            phone: raw.mobile,
-            role: type === 'restaurant' ? 'vendor' : 'rider',
-            vehicleType: raw.vehicleType ? String(raw.vehicleType).toLowerCase() : undefined,
-            pass: raw.password || (type === 'restaurant' ? 'Vendor@2026' : 'Partner@2026')
-          });
-          localStorage.setItem('vride_local_accounts', JSON.stringify(customAccs));
-        }
+    let remarks = '';
+    if (decision === 'rejected' || decision === 'declined') {
+      remarks = window.prompt('Enter mandatory rejection reason:') || '';
+      if (!remarks.trim()) {
+        showToast('Rejection reason is required');
+        return;
       }
-    } catch {
-      // ignore localStorage errors
+    }
+    const res = await strictApiRequest(`/admin/onboarding/${type}/${targetId}/decision`, {
+      method: 'PUT',
+      body: JSON.stringify({ decision: decision === 'rejected' ? 'declined' : decision, remarks })
+    });
+    if (!res?.success) {
+      showToast(res?.message || 'Failed to update status in database');
+      return;
     }
 
     if (type === 'restaurant') {
-      setRestaurants((p) => p.map((x) => (x.id === item.id ? { ...x, status: decision } : x)));
-      setSelectedRest((p) => (p ? { ...p, status: decision } : p));
-      addAudit(`${decision === 'approved' ? 'Approved' : 'Rejected'} Restaurant`, 'Restaurants', item.id);
+      setRestaurants((p) => p.map((x) => (x.id === item.id ? { ...x, status: res.status } : x)));
+      setSelectedRest((p) => (p ? { ...p, status: res.status } : p));
+      addAudit(`${res.status} Restaurant`, 'Restaurants', item.id);
     } else {
-      setRiders((p) => p.map((x) => (x.id === item.id ? { ...x, status: decision } : x)));
-      setSelectedRider((p) => (p ? { ...p, status: decision } : p));
-      addAudit(`${decision === 'approved' ? 'Approved' : 'Rejected'} Rider`, 'Riders', item.id);
+      setRiders((p) => p.map((x) => (x.id === item.id ? { ...x, status: res.status } : x)));
+      setSelectedRider((p) => (p ? { ...p, status: res.status } : p));
+      addAudit(`${res.status} Rider`, 'Riders', item.id);
     }
-    showToast(`${item.name} ${decision}!`);
+    await syncAll();
+    showToast(`${item.name} ${res.status}!`);
   };
 
   useEffect(() => {
     syncAll();
+    const timer = setInterval(syncAll, 15000);
+    return () => clearInterval(timer);
   }, []);
 
   const addAudit = (action, moduleName, record) => {
@@ -211,6 +199,7 @@ export const AdminDashboard = ({ onLogout }) => {
 
   const sidebarMenu = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'approvals', label: 'Partner & Rider Approvals', icon: CheckCircle2 },
     { id: 'live', label: 'Live Operations', icon: Radio },
     { id: 'customers', label: 'Customers', icon: Users },
     { id: 'restaurants', label: 'Restaurants', icon: Utensils },
@@ -455,6 +444,15 @@ export const AdminDashboard = ({ onLogout }) => {
                 </div>
               </div>
             </div>
+          )}
+
+          {/* 1B. CENTRALIZED PARTNER & RIDER APPROVALS */}
+          {activeNav === 'approvals' && (
+            <AdminApprovalsModule
+              applications={onboardingApps}
+              onRefresh={syncAll}
+              showToast={showToast}
+            />
           )}
 
           {/* 2. LIVE OPERATIONS */}

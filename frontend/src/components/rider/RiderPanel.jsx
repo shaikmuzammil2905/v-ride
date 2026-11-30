@@ -128,6 +128,14 @@ export const RiderPanel = ({ onLogout }) => {
           active: true
         };
         setLiveGps(coords);
+        apiRequest(`/rider/${rider.id}/location`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            lat: coords.lat,
+            lng: coords.lng,
+            orderId: activeJob?.id || null
+          })
+        });
       },
       () => setLiveGps((p) => ({ ...p, active: true })),
       { enableHighAccuracy: true, maximumAge: 10000, timeout: 8000 }

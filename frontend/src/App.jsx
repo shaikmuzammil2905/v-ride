@@ -9,6 +9,7 @@ import AdminDashboard from './components/admin/AdminDashboard';
 import CustomerLoginPage from './components/auth/CustomerLoginPage';
 import AdminLoginPage from './components/auth/AdminLoginPage';
 import PartnerLoginPage from './components/auth/PartnerLoginPage';
+import ApplicationStatusScreen from './components/auth/ApplicationStatusScreen';
 import { AuthLayoutShell, getDashboardPathForRole } from './components/auth/AuthShared';
 
 const AuthLoadingScreen = () => (
@@ -22,7 +23,7 @@ const AuthLoadingScreen = () => (
   </div>
 );
 
-const ProtectedRoute = ({ allowedRoles, loginPath, children }) => {
+const ProtectedRoute = ({ allowedRoles, loginPath, requireApproved = false, children }) => {
   const { authToken, authUser, authLoading } = useApp();
 
   if (authLoading) return <AuthLoadingScreen />;
@@ -33,6 +34,10 @@ const ProtectedRoute = ({ allowedRoles, loginPath, children }) => {
 
   if (!allowedRoles.includes(authUser.role)) {
     return <Navigate to="/unauthorized" replace />;
+  }
+
+  if (requireApproved && (authUser.active === false || (authUser.status && authUser.status !== 'approved'))) {
+    return <Navigate to="/application-status" replace />;
   }
 
   return children;
@@ -170,11 +175,13 @@ export const App = () => {
           }
         />
 
+        <Route path="/application-status" element={<ApplicationStatusScreen />} />
+
         {/* Role-Protected Dashboards */}
         <Route
           path="/rider/*"
           element={
-            <ProtectedRoute allowedRoles={['rider']} loginPath="/partner">
+            <ProtectedRoute allowedRoles={['rider']} loginPath="/partner" requireApproved>
               <RiderPanel onLogout={() => handleLogout('/partner')} />
             </ProtectedRoute>
           }
@@ -182,7 +189,7 @@ export const App = () => {
         <Route
           path="/vendor/*"
           element={
-            <ProtectedRoute allowedRoles={['vendor']} loginPath="/partner">
+            <ProtectedRoute allowedRoles={['vendor']} loginPath="/partner" requireApproved>
               <VendorPanel onLogout={() => handleLogout('/partner')} />
             </ProtectedRoute>
           }

@@ -437,9 +437,23 @@ CREATE TABLE IF NOT EXISTS onboarding_applications (
   email TEXT,
   status TEXT NOT NULL DEFAULT 'pending',
   remarks TEXT,
+  admin_id TEXT,
+  verification_history JSONB NOT NULL DEFAULT '[]'::jsonb,
   payload JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE onboarding_applications ADD COLUMN IF NOT EXISTS admin_id TEXT;
+ALTER TABLE onboarding_applications ADD COLUMN IF NOT EXISTS verification_history JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+CREATE TABLE IF NOT EXISTS rider_tracking_history (
+  id TEXT PRIMARY KEY,
+  rider_id TEXT NOT NULL,
+  lat NUMERIC(10, 6) NOT NULL,
+  lng NUMERIC(10, 6) NOT NULL,
+  order_id TEXT,
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS app_settings (
