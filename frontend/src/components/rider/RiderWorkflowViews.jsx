@@ -36,7 +36,11 @@ export const IncomingRequestScreen = ({ job, onAccept, onReject }) => {
       <div className="bg-[#10151F] text-white p-4 text-center space-y-1">
         <span className="text-[#FFD000] text-xs font-black tracking-widest uppercase block">((•)) Live Alert</span>
         <h2 className="text-lg font-black">
-          {job.jobType === 'food' ? 'Incoming Food Order' : 'Incoming Ride Request'}
+          {job.jobType === 'food'
+            ? 'Incoming Food Order'
+            : job.jobType === 'parcel'
+            ? 'Incoming Parcel Delivery'
+            : 'Incoming Ride Request'}
         </h2>
       </div>
 
@@ -84,7 +88,7 @@ export const IncomingRequestScreen = ({ job, onAccept, onReject }) => {
             <span className="text-base font-black text-gray-900">{secondsLeft} s</span>
           </div>
           <span className="text-xs font-bold text-gray-600 mt-2">
-            Accept this {job.jobType === 'food' ? 'delivery' : 'ride'}?
+            Accept this {job.jobType === 'food' || job.jobType === 'parcel' ? 'delivery' : 'ride'}?
           </span>
         </div>
 
@@ -113,7 +117,7 @@ export const IncomingRequestScreen = ({ job, onAccept, onReject }) => {
 
 export const RideInProgressScreen = ({ job, onComplete, onCancel }) => {
   const [stage, setStage] = useState('to_pickup'); // 'to_pickup' | 'at_pickup' | 'on_trip'
-  const [otpDigits, setOtpDigits] = useState(['7', '4', '9', '2']);
+  const [otpDigits, setOtpDigits] = useState(() => String(job?.otp || '7492').padStart(4, '0').slice(0, 4).split(''));
   const [otpError, setOtpError] = useState('');
 
   const handleDigitChange = (idx, val) => {

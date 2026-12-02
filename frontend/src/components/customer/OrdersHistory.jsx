@@ -1,11 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Package, Bike, Utensils, MapPin, ChevronRight, CheckCircle2, Clock } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiRequest } from '../../services/api';
 
 export const OrdersHistory = ({ onTrackFood, onNavigate }) => {
+  const { currentUser } = useApp();
   const [filter, setFilter] = useState('all');
 
-  const orders = [
+  const [orders, setOrders] = useState([
     {
       id: 'ord_98412',
       service: 'food',
@@ -15,38 +17,61 @@ export const OrdersHistory = ({ onTrackFood, onNavigate }) => {
       total: 598,
       status: 'In Transit',
       active: true
-    },
-    {
-      id: 'ride_101',
-      service: 'ride',
-      title: 'Bike Ride to Kukatpally',
-      items: '5.4 km · Bajaj Pulsar 150',
-      date: '21 Nov 2026, 02:30 PM',
-      total: 68,
-      status: 'Completed',
-      active: false
-    },
-    {
-      id: 'pcl_201',
-      service: 'parcel',
-      title: 'Parcel to Gachibowli',
-      items: 'Documents · Small (≤ 1 kg)',
-      date: '20 Nov 2026, 11:15 AM',
-      total: 85,
-      status: 'Delivered',
-      active: false
-    },
-    {
-      id: 'pkd_301',
-      service: 'pickdrop',
-      title: 'Pick & Drop to Banjara Hills',
-      items: 'Urgent Legal Documents',
-      date: '19 Nov 2026, 04:45 PM',
-      total: 75,
-      status: 'Completed',
-      active: false
     }
-  ];
+  ]);
+
+  useEffect(() => {
+    const uid = currentUser?.id || 'usr_srilatha';
+    Promise.all([
+      apiRequest(`/food/orders?userId=${encodeURIComponent(uid)}`),
+      apiRequest(`/rides?userId=${encodeURIComponent(uid)}`),
+      apiRequest(`/parcels?userId=${encodeURIComponent(uid)}`)
+    ]).then(([foodRes, ridesRes, parcelsRes]) => {
+      const merged = [];
+      (foodRes?.orders || []).forEach((o) => {
+        const itemsText = Array.isArray(o.items)
+          ? o.items.map((i) => `${i.name} x${i.quantity || i.qty || 1}`).join(', ')
+          : 'Food Order';
+        merged.push({
+          id: o.id,
+          service: 'food',
+          title: o.restaurant_name || 'Restaurant Order',
+          items: itemsText || 'Food Order',
+          date: o.created_at ? new Date(o.created_at).toLocaleString('en-IN') : 'Recent',
+          total: Number(o.total || 0),
+          status: o.status || 'placed',
+          active: !['delivered', 'completed', 'cancelled', 'rejected'].includes(o.status)
+        });
+      });
+      (ridesRes?.rides || []).forEach((r) => {
+        merged.push({
+          id: r.id,
+          service: 'ride',
+          title: `${(r.vehicle_type || 'Bike').toUpperCase()} Ride to ${r.drop_location || 'Destination'}`,
+          items: `${r.distance_km || 5} km · ${r.partner_vehicle || 'V RIDE'}`,
+          date: r.created_at ? new Date(r.created_at).toLocaleString('en-IN') : 'Recent',
+          total: Number(r.fare || 0),
+          status: r.status || 'searching',
+          active: !['completed', 'cancelled'].includes(r.status)
+        });
+      });
+      (parcelsRes?.parcels || []).forEach((p) => {
+        merged.push({
+          id: p.id,
+          service: 'parcel',
+          title: `Parcel to ${p.drop_address || 'Destination'}`,
+          items: `${p.package_type || 'Parcel'} · ${(p.package_size || 'small').toUpperCase()}`,
+          date: p.created_at ? new Date(p.created_at).toLocaleString('en-IN') : 'Recent',
+          total: Number(p.fare || 0),
+          status: p.status || 'searching',
+          active: !['delivered', 'completed', 'cancelled'].includes(p.status)
+        });
+      });
+      if (foodRes?.success || ridesRes?.success || parcelsRes?.success) {
+        setOrders(merged);
+      }
+    });
+  }, [currentUser?.id]);
 
   const filtered = filter === 'all' ? orders : orders.filter(o => o.service === filter);
 

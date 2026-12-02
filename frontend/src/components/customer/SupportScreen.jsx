@@ -15,21 +15,11 @@ export const SupportScreen = ({ onBack }) => {
   const [attachmentUrl, setAttachmentUrl] = useState('');
   const [uploading, setUploading] = useState(false);
   const [ticketSent, setTicketSent] = useState(false);
-  const [tickets, setTickets] = useState([
-    {
-      id: 'tkt_demo_1',
-      subject: 'Coupon VRIDE20 inquiry',
-      category: 'Food Order',
-      message: 'Applied coupon on Paradise Biryani order.',
-      status: 'resolved',
-      adminReply: 'Discount credited to your V RIDE Wallet.',
-      createdAt: new Date().toISOString()
-    }
-  ]);
+  const [tickets, setTickets] = useState([]);
 
   useEffect(() => {
     apiRequest('/support/tickets').then((res) => {
-      if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
+      if (res?.success && Array.isArray(res.data)) {
         setTickets(res.data);
       }
     });

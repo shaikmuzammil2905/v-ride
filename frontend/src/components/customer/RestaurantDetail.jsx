@@ -1,12 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ArrowLeft, Heart, Search, Star, Clock, ShieldCheck,
   Plus, Minus, ArrowRight, Tag, X, CheckCircle2
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { openRazorpayCheckout } from '../../services/api';
+import { apiRequest, openRazorpayCheckout } from '../../services/api';
 
-export const RestaurantDetail = ({ onBack, onNavigateToTrack }) => {
+export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNavigateToTrack }) => {
   const {
     cartItems,
     addToCart,
@@ -26,48 +26,49 @@ export const RestaurantDetail = ({ onBack, onNavigateToTrack }) => {
   const [couponApplied, setCouponApplied] = useState(true);
   const [paymentMethod, setPaymentMethod] = useState('upi');
 
-  const menuItems = [
-    {
-      id: 'menu_cb_paradise',
-      name: 'Chicken Biryani',
-      description: 'Fragrant basmati rice cooked with succulent chicken pieces in royal Hyderabadi spices.',
-      price: 299,
-      originalPrice: 349,
-      isVeg: false,
-      category: 'Recommended',
-      image: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=300&auto=format&fit=crop&q=80'
-    },
-    {
-      id: 'menu_mb_paradise',
-      name: 'Mutton Biryani',
-      description: 'Tender mutton cooked on dum with aged basmati rice, saffron, and aromatic spices.',
-      price: 399,
-      originalPrice: 449,
-      isVeg: false,
-      category: 'Recommended',
-      image: 'https://images.unsplash.com/photo-1633945274405-b6c8069047b0?w=300&auto=format&fit=crop&q=80'
-    },
-    {
-      id: 'menu_vb_paradise',
-      name: 'Veg Biryani',
-      description: 'Loaded with freshly picked garden vegetables, paneer cubes, and minted basmati rice.',
-      price: 249,
-      originalPrice: 299,
-      isVeg: true,
-      category: 'Recommended',
-      image: 'https://images.unsplash.com/photo-1589302168068-964664d93dc0?w=300&auto=format&fit=crop&q=80'
-    },
-    {
-      id: 'menu_chicken_65',
-      name: 'Chicken 65 (Boneless)',
-      description: 'Deep-fried chicken chunks tossed in spicy red yoghurt curry leaf masala.',
-      price: 279,
-      originalPrice: 310,
-      isVeg: false,
-      category: 'Starters',
-      image: 'https://images.unsplash.com/photo-1527477378377-f27329d4d29e?w=300&auto=format&fit=crop&q=80'
-    }
-  ];
+  const [restaurantInfo, setRestaurantInfo] = useState({
+    id: restaurantId,
+    name: 'Paradise Biryani',
+    rating: 4.4,
+    reviewsCount: '12.5k+',
+    cuisines: ['Biryani', 'Indian', 'Hyderabadi'],
+    deliveryFee: 40,
+    bannerImage: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=800&auto=format&fit=crop&q=80'
+  });
+
+  const [menuItems, setMenuItems] = useState([]);
+
+  useEffect(() => {
+    const id = restaurantId || 'rest_paradise';
+    apiRequest(`/food/restaurants/${id}`).then((res) => {
+      if (res?.success && res.restaurant) {
+        const r = res.restaurant;
+        setRestaurantInfo({
+          id: r.id,
+          name: r.name,
+          rating: Number(r.rating || 4.4),
+          reviewsCount: r.reviews_count || '0',
+          cuisines: Array.isArray(r.cuisines) && r.cuisines.length ? r.cuisines : [r.cuisine || 'Indian'],
+          deliveryFee: Number(r.delivery_fee || 40),
+          bannerImage: r.banner_image || r.image || 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=800&auto=format&fit=crop&q=80'
+        });
+        if (Array.isArray(res.menu)) {
+          setMenuItems(
+            res.menu.map((m) => ({
+              id: m.id,
+              name: m.name,
+              description: m.description || '',
+              price: Number(m.price),
+              originalPrice: Number(m.original_price || m.price),
+              isVeg: m.is_veg !== false,
+              category: m.category || 'Recommended',
+              image: m.image || 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=300&auto=format&fit=crop&q=80'
+            }))
+          );
+        }
+      }
+    });
+  }, [restaurantId]);
 
   // Bill computations
   const deliveryFee = 40;
@@ -76,29 +77,49 @@ export const RestaurantDetail = ({ onBack, onNavigateToTrack }) => {
   const total = Math.max(0, cartSubtotal + deliveryFee + tax - discount);
 
   const handlePlaceOrder = () => {
-    const finalizeOrder = () => {
+    const finalizeOrder = async () => {
+      const deliveryAddress = `Flat 402, Lotus Residency, ${selectedLocation}`;
+      const res = await apiRequest('/food/orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          userId: currentUser?.id || 'usr_srilatha',
+          userName: currentUser?.name || 'Sri Latha',
+          restaurantId: restaurantInfo.id,
+          restaurantName: restaurantInfo.name,
+          items: cartItems,
+          subtotal: cartSubtotal,
+          deliveryFee,
+          tax,
+          discount,
+          total,
+          deliveryAddress,
+          paymentMethod: paymentMethod.toUpperCase()
+        })
+      });
+      const o = res?.order;
       const newOrder = {
-        id: 'ord_' + Math.floor(10000 + Math.random() * 90000),
-        restaurantName: 'Paradise Biryani',
+        id: o?.id || 'ord_' + Math.floor(10000 + Math.random() * 90000),
+        restaurantName: o?.restaurant_name || restaurantInfo.name,
         items: cartItems,
         subtotal: cartSubtotal,
         deliveryFee,
         tax,
         discount,
-        total,
-        deliveryAddress: `Flat 402, Lotus Residency, ${selectedLocation}`,
-        partnerName: 'Ramesh K',
-        partnerPhone: '+91 98480 12345',
+        total: Number(o?.total || total),
+        deliveryAddress: o?.delivery_address || deliveryAddress,
+        partnerName: o?.partner_name || 'Ramesh K',
+        partnerPhone: o?.partner_phone || '+91 98480 12345',
         partnerRating: 4.8,
         partnerTrips: '2,341 trips',
         partnerAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-        status: 'arriving',
-        currentStep: 4,
-        etaText: 'Arriving in 8 min',
-        otp: '4829',
+        status: o?.status || 'placed',
+        currentStep: 1,
+        etaText: 'Arriving in 25 min',
+        otp: o?.otp || '4829',
         paymentMethod: paymentMethod.toUpperCase(),
-        createdAt: new Date().toISOString()
+        createdAt: o?.created_at || new Date().toISOString()
       };
+      clearCart();
       setActiveFoodOrder(newOrder);
       setShowCartModal(false);
       onNavigateToTrack();
@@ -125,8 +146,8 @@ export const RestaurantDetail = ({ onBack, onNavigateToTrack }) => {
       {/* Banner & Header matching Screen 7 in image.png */}
       <div className="relative h-48 bg-gray-900">
         <img
-          src="https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=800&auto=format&fit=crop&q=80"
-          alt="Paradise Biryani Banner"
+          src={restaurantInfo.bannerImage}
+          alt={`${restaurantInfo.name} Banner`}
           className="w-full h-full object-cover opacity-90"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-black/40"></div>
@@ -160,15 +181,15 @@ export const RestaurantDetail = ({ onBack, onNavigateToTrack }) => {
 
       {/* Restaurant Info Card matching screenshot */}
       <div className="px-5 pt-3 pb-2 bg-white">
-        <h1 className="text-lg font-black text-gray-900">Paradise Biryani</h1>
+        <h1 className="text-lg font-black text-gray-900">{restaurantInfo.name}</h1>
         <div className="flex items-center gap-1.5 text-xs text-gray-500 mt-1">
           <span className="flex items-center gap-0.5 font-bold text-gray-900">
             <Star className="w-3.5 h-3.5 fill-yellow-400 text-yellow-400" />
-            4.4
+            {restaurantInfo.rating}
           </span>
-          <span className="text-gray-400">(12.5k+ reviews)</span>
+          <span className="text-gray-400">({restaurantInfo.reviewsCount} reviews)</span>
         </div>
-        <p className="text-xs text-gray-500 font-medium mt-0.5">Biryani · Indian · Hyderabadi</p>
+        <p className="text-xs text-gray-500 font-medium mt-0.5">{restaurantInfo.cuisines.join(' · ')}</p>
 
         {/* Stats Row matching screenshot: 30-40 min Delivery | ₹40 Delivery Fee | ₹200 Min Order */}
         <div className="grid grid-cols-3 gap-2 py-3 mt-2 border-y border-gray-100 text-center">

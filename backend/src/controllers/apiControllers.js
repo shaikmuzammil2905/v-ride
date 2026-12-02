@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { query, withTransaction } from '../config/db.js';
+import { emitSocketEvent } from '../config/socket.js';
 
 // --- AUTH CONTROLLERS ---
 export const authController = {
@@ -131,30 +132,68 @@ export const rideController = {
       const pricing = pRules[0] || { base_fare: 25, per_km_rate: 8, surge_multiplier: 1.0 };
       const fare = Math.round(Number(pricing.base_fare) + Number(distanceKm) * Number(pricing.per_km_rate) * Number(pricing.surge_multiplier || 1));
 
-      const { rows: partners } = await query(
-        "SELECT * FROM partners WHERE vehicle_type = $1 AND is_online = TRUE AND status = 'approved' LIMIT 1",
-        [vehicleType]
-      );
-      const partner = partners[0] || (await query("SELECT * FROM partners WHERE id = 'ptn_ramesh' LIMIT 1")).rows[0];
       const rideId = `ride_${uuidv4().slice(0, 8)}`;
       const otp = String(Math.floor(1000 + Math.random() * 9000));
 
       const { rows } = await query(
         `INSERT INTO rides
-          (id, user_id, user_name, user_phone, partner_id, partner_name, partner_phone, partner_vehicle, partner_rating, vehicle_type, pickup_location, drop_location, pickup_coords, drop_coords, distance_km, duration_mins, fare, payment_method, status, otp)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15,$16,$17,$18,'searching',$19)
+          (id, user_id, user_name, user_phone, vehicle_type, pickup_location, drop_location, pickup_coords, drop_coords, distance_km, duration_mins, fare, payment_method, status, otp)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12,$13,'searching',$14)
          RETURNING *`,
         [
           rideId, userId, userName, userPhone,
-          partner?.id || null, partner?.name || 'Ramesh K', partner?.phone || '+91 98480 12345',
-          `${partner?.vehicle_model || 'Bike'} (${partner?.vehicle_number || 'TS 08 EA 4521'})`,
-          partner?.rating || 4.8, vehicleType, pickupLocation, dropLocation,
+          vehicleType, pickupLocation, dropLocation,
           JSON.stringify(pickupCoords), JSON.stringify(dropCoords),
           distanceKm, Math.round(distanceKm * 3.5), fare, paymentMethod, otp
         ]
       );
 
-      res.json({ success: true, message: 'Ride booked successfully', ride: rows[0] });
+      const ride = rows[0];
+      const jobPayload = {
+        id: ride.id,
+        jobType: 'ride',
+        pickupTitle: ride.pickup_location,
+        pickupAddress: ride.pickup_location,
+        dropTitle: ride.drop_location,
+        dropAddress: ride.drop_location,
+        customerName: ride.user_name,
+        fare: Number(ride.fare),
+        platformFee: Math.round(Number(ride.fare) * 0.1),
+        tips: 0,
+        distance: `${ride.distance_km} km`,
+        estTime: `${ride.duration_mins} min`,
+        otp: ride.otp,
+        vehicleType: ride.vehicle_type,
+        raw: ride
+      };
+
+      // Find nearby online approved riders within 10km (Haversine); fallback to all online riders if none have GPS
+      const { rows: onlineRiders } = await query(
+        "SELECT id, location, gps, vehicle_type FROM partners WHERE is_online = TRUE AND status = 'approved'"
+      );
+      const pLat = Array.isArray(pickupCoords) ? Number(pickupCoords[0]) : 17.4948;
+      const pLng = Array.isArray(pickupCoords) ? Number(pickupCoords[1]) : 78.3578;
+      const haversineKm = (lat1, lon1, lat2, lon2) => {
+        const toRad = (v) => (v * Math.PI) / 180;
+        const R = 6371;
+        const dLat = toRad(lat2 - lat1);
+        const dLon = toRad(lon2 - lon1);
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+        return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      };
+      const nearbyRiders = onlineRiders.filter((r) => {
+        const loc = r.location?.lat ? r.location : r.gps?.lat ? r.gps : null;
+        if (!loc) return false;
+        return haversineKm(pLat, pLng, Number(loc.lat), Number(loc.lng)) <= 10;
+      });
+
+      if (nearbyRiders.length > 0) {
+        nearbyRiders.forEach((r) => emitSocketEvent('job:new', jobPayload, `rider:${r.id}`));
+      } else {
+        emitSocketEvent('job:new', jobPayload, 'riders');
+      }
+
+      res.json({ success: true, message: 'Ride booked successfully', ride });
     } catch (err) {
       res.status(500).json({ success: false, message: 'Failed to book ride' });
     }
@@ -207,6 +246,13 @@ export const rideController = {
         return rows[0];
       });
 
+      emitSocketEvent('job:status_update', {
+        jobId: updated.id,
+        jobType: 'ride',
+        status: updated.status,
+        ride: updated
+      });
+
       res.json({ success: true, ride: updated });
     } catch (err) {
       res.status(500).json({ success: false, message: 'Failed to update ride status' });
@@ -253,22 +299,40 @@ export const parcelController = {
     const { rows: pRules } = await query('SELECT * FROM pricing_rules WHERE service = $1 LIMIT 1', [`parcel_${packageSize}`]);
     const rule = pRules[0] || { base_fare: 40, per_km_rate: 9 };
     const fare = Math.round(Number(rule.base_fare) + Number(distanceKm) * Number(rule.per_km_rate));
-    const partner = (await query("SELECT * FROM partners WHERE vehicle_type = 'bike' AND is_online = TRUE LIMIT 1")).rows[0];
     const parcelId = `prc_${uuidv4().slice(0, 8)}`;
     const otp = String(Math.floor(1000 + Math.random() * 9000));
 
     const { rows } = await query(
       `INSERT INTO parcels
-        (id, user_id, sender_name, sender_phone, receiver_name, receiver_phone, pickup_address, drop_address, package_size, package_type, weight_kg, distance_km, fare, payment_method, partner_id, partner_name, partner_phone, status, otp)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'searching',$18)
+        (id, user_id, sender_name, sender_phone, receiver_name, receiver_phone, pickup_address, drop_address, package_size, package_type, weight_kg, distance_km, fare, payment_method, status, otp)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'searching',$15)
        RETURNING *`,
       [
         parcelId, userId, senderName, senderPhone, receiverName, receiverPhone,
         pickupAddress, dropAddress, packageSize, packageType, weightKg, distanceKm,
-        fare, paymentMethod, partner?.id || null, partner?.name || 'Ramesh K', partner?.phone || '+91 98480 12345', otp
+        fare, paymentMethod, otp
       ]
     );
-    res.json({ success: true, parcel: rows[0] });
+    const parcel = rows[0];
+    emitSocketEvent('job:new', {
+      id: parcel.id,
+      jobType: 'parcel',
+      pickupTitle: parcel.pickup_address,
+      pickupAddress: parcel.pickup_address,
+      dropTitle: parcel.drop_address,
+      dropAddress: parcel.drop_address,
+      customerName: parcel.sender_name,
+      fare: Number(parcel.fare),
+      platformFee: Math.round(Number(parcel.fare) * 0.1),
+      tips: 0,
+      distance: `${parcel.distance_km} km`,
+      estTime: '20 min',
+      otp: parcel.otp,
+      packageSize: parcel.package_size,
+      packageType: parcel.package_type,
+      raw: parcel
+    }, 'riders');
+    res.json({ success: true, parcel });
   },
 
   getParcels: async (req, res) => {
@@ -364,7 +428,27 @@ export const foodController = {
         partner?.id || null, partner?.name || 'Ramesh K', partner?.phone || '+91 98480 12345', otp
       ]
     );
-    res.json({ success: true, order: rows[0] });
+    const order = rows[0];
+    emitSocketEvent('order:new', order, 'vendors');
+    emitSocketEvent('job:new', {
+      id: order.id,
+      jobType: 'food',
+      orderCode: order.id.toUpperCase(),
+      pickupTitle: order.restaurant_name,
+      pickupAddress: 'Hyderabad',
+      dropTitle: order.user_name,
+      dropAddress: order.delivery_address,
+      customerName: order.user_name,
+      fare: Number(order.delivery_fee || 40),
+      platformFee: 0,
+      tips: 0,
+      distance: '4.0 km',
+      estTime: '20 min',
+      otp: order.otp,
+      items: order.items,
+      raw: order
+    }, 'riders');
+    res.json({ success: true, order });
   },
 
   getOrders: async (req, res) => {
@@ -387,6 +471,11 @@ export const foodController = {
       [req.body.status, req.params.id]
     );
     if (!rows[0]) return res.status(404).json({ success: false, message: 'Order not found' });
+    emitSocketEvent('order:status_update', {
+      orderId: rows[0].id,
+      status: rows[0].status,
+      order: rows[0]
+    });
     res.json({ success: true, order: rows[0] });
   }
 };

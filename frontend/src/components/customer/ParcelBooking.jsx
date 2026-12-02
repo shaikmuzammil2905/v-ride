@@ -1,14 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ArrowLeft, Check, Package, ChevronDown, CheckCircle2,
   ShieldCheck, Phone, MapPin, ArrowRight, Menu, Bell, Navigation
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { detectCurrentGpsWithAddress, openRazorpayCheckout } from '../../services/api';
+import { apiRequest, detectCurrentGpsWithAddress, openRazorpayCheckout } from '../../services/api';
+import { getSocket } from '../../services/socket';
 import DrawerMenu from '../common/DrawerMenu';
 
 export const ParcelBooking = ({ onNavigate, onBack }) => {
-  const { currentUser, setActiveParcel } = useApp();
+  const { currentUser, activeParcel, setActiveParcel } = useApp();
   const [showDrawer, setShowDrawer] = useState(false);
   const [detectingGps, setDetectingGps] = useState(false);
 
@@ -21,14 +22,47 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
   const [receiverName, setReceiverName] = useState('Anil Kumar');
   const [instructions, setInstructions] = useState('Hand over directly to reception, 3rd floor');
   const [isBooked, setIsBooked] = useState(false);
-  const [pickupOtp] = useState('6192');
-  const [deliveryOtp] = useState('4018');
+  const [pickupOtp, setPickupOtp] = useState('6192');
+  const [deliveryOtp, setDeliveryOtp] = useState('4018');
+  const [estimatedFare, setEstimatedFare] = useState(null);
 
   const fareMap = {
     small: 85,
     medium: 120,
     large: 175
   };
+
+  useEffect(() => {
+    if (!isBooked || !activeParcel?.id || activeParcel.status !== 'searching') return;
+    const socket = getSocket();
+    const onJobStatus = (payload) => {
+      if (payload?.jobType === 'parcel' && payload?.jobId === activeParcel.id && payload?.status === 'accepted') {
+        setActiveParcel((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: 'accepted',
+                partnerName: payload.rider?.name || 'V RIDE Partner',
+                partnerPhone: payload.rider?.phone || ''
+              }
+            : prev
+        );
+      }
+    };
+    socket?.on('job:status_update', onJobStatus);
+    return () => {
+      socket?.off('job:status_update', onJobStatus);
+    };
+  }, [isBooked, activeParcel?.id, activeParcel?.status]);
+
+  useEffect(() => {
+    apiRequest('/parcels/estimate', {
+      method: 'POST',
+      body: JSON.stringify({ size: parcelSize, distanceKm: 6 })
+    }).then((res) => {
+      if (res?.success && res.fare) setEstimatedFare(res.fare);
+    });
+  }, [parcelSize]);
 
   const handleUseLiveGps = async () => {
     setDetectingGps(true);
@@ -38,30 +72,52 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
   };
 
   const handleContinue = () => {
+    const finalFare = estimatedFare || fareMap[parcelSize];
     openRazorpayCheckout({
-      amount: fareMap[parcelSize],
+      amount: finalFare,
       name: 'V RIDE Parcel',
       description: `Express Parcel (${parcelSize.toUpperCase()})`,
       purpose: 'parcel_payment',
       user: currentUser,
-      onSuccess: ({ paymentId }) => {
+      onSuccess: async ({ paymentId }) => {
+        const res = await apiRequest('/parcels/book', {
+          method: 'POST',
+          body: JSON.stringify({
+            userId: currentUser?.id || 'usr_srilatha',
+            senderName: currentUser?.name || 'Sri Latha',
+            senderPhone,
+            receiverName,
+            receiverPhone,
+            pickupAddress: pickup,
+            dropAddress: delivery,
+            packageSize: parcelSize,
+            packageType: itemType,
+            distanceKm: 6,
+            paymentMethod: 'UPI'
+          })
+        });
+        const p = res?.parcel;
+        if (p?.otp) {
+          setPickupOtp(p.otp);
+          setDeliveryOtp(p.otp);
+        }
         const parcelOrder = {
-          id: 'pcl_' + Date.now(),
-          pickup,
-          delivery,
-          parcelSize,
-          itemType,
-          fare: fareMap[parcelSize],
+          id: p?.id || 'pcl_' + Date.now(),
+          pickup: p?.pickup_address || pickup,
+          delivery: p?.drop_address || delivery,
+          parcelSize: p?.package_size || parcelSize,
+          itemType: p?.package_type || itemType,
+          fare: Number(p?.fare || finalFare),
           paymentId,
           senderPhone,
           receiverName,
           receiverPhone,
           instructions,
-          pickupOtp,
-          deliveryOtp,
-          partnerName: 'Suresh Reddy',
-          partnerPhone: '+91 97000 54321',
-          status: 'assigned'
+          pickupOtp: p?.otp || pickupOtp,
+          deliveryOtp: p?.otp || deliveryOtp,
+          partnerName: p?.partner_name || null,
+          partnerPhone: p?.partner_phone || null,
+          status: p?.status || 'searching'
         };
         setActiveParcel(parcelOrder);
         setIsBooked(true);
@@ -296,8 +352,14 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
             <div className="w-12 h-12 rounded-full bg-green-500 text-white flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-6 h-6" />
             </div>
-            <h3 className="font-extrabold text-base text-gray-900">Parcel Pickup Scheduled!</h3>
-            <p className="text-xs text-gray-600">Partner Suresh Reddy has been assigned and is heading to your pickup location.</p>
+            <h3 className="font-extrabold text-base text-gray-900">
+              {activeParcel?.status === 'searching' ? 'Finding Nearby Delivery Partner...' : 'Parcel Pickup Scheduled!'}
+            </h3>
+            <p className="text-xs text-gray-600">
+              {activeParcel?.status === 'searching'
+                ? 'Your parcel request has been sent to nearby online riders. Waiting for acceptance...'
+                : `Partner ${activeParcel?.partnerName || 'V RIDE Partner'} has been assigned and is heading to your pickup location.`}
+            </p>
           </div>
 
           {/* OTPs */}

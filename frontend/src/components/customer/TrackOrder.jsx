@@ -10,20 +10,37 @@ export const TrackOrder = ({ onBack, onNavigateHome }) => {
   const { activeFoodOrder } = useApp();
   const [showOrderDetails, setShowOrderDetails] = useState(false);
   const [showChatModal, setShowChatModal] = useState(false);
-  const [chatMessages, setChatMessages] = useState([
-    { id: 1, sender: 'partner', text: 'Hi Sri Latha! I have picked up your order from Paradise Biryani. Reaching soon!' },
-    { id: 2, sender: 'user', text: 'Thank you Ramesh, please call once at the building gate.' }
-  ]);
+  const [chatMessages, setChatMessages] = useState([]);
   const [newChatInput, setNewChatInput] = useState('');
 
   const handleSendChat = () => {
     if (!newChatInput.trim()) return;
     setChatMessages(prev => [...prev, { id: Date.now(), sender: 'user', text: newChatInput.trim() }]);
     setNewChatInput('');
-    setTimeout(() => {
-      setChatMessages(prev => [...prev, { id: Date.now() + 1, sender: 'partner', text: 'Sure, I will call you right at the gate! 👍' }]);
-    }, 1000);
   };
+
+  if (!activeFoodOrder) {
+    return (
+      <div className="flex flex-col min-h-full bg-white pb-8 select-none">
+        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-gray-100">
+          <button onClick={onBack} className="p-1 rounded-full hover:bg-gray-100 text-gray-800">
+            <ArrowLeft className="w-5 h-5 stroke-[2.2]" />
+          </button>
+          <h1 className="text-base font-bold text-gray-900">Track Order</h1>
+        </div>
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3">
+          <p className="text-sm font-bold text-gray-800">No active food order</p>
+          <p className="text-xs text-gray-500">Place a food order from any restaurant to track it live here.</p>
+          <button
+            onClick={onNavigateHome}
+            className="px-5 py-2.5 rounded-xl bg-[#FFD000] text-black font-black text-xs"
+          >
+            Back to Home
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col min-h-full bg-white pb-8 select-none">

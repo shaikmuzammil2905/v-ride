@@ -105,7 +105,11 @@ const RootEntry = () => {
   if (portal === 'rider') return <Navigate to="/rider" replace />;
   if (portal === 'vendor' || portal === 'restaurant') return <Navigate to="/vendor" replace />;
   if (portal === 'admin') return <Navigate to="/admin" replace />;
-  return <CustomerApp />;
+  return (
+    <ProtectedRoute allowedRoles={['customer']} loginPath="/login/customer">
+      <CustomerApp />
+    </ProtectedRoute>
+  );
 };
 
 const GuestOrRedirect = ({ expectedRoles, children }) => {
@@ -131,7 +135,14 @@ export const App = () => {
       <Routes>
         {/* Main Website / Customer App directly at / */}
         <Route path="/" element={<RootEntry />} />
-        <Route path="/customer/*" element={<CustomerApp />} />
+        <Route
+          path="/customer/*"
+          element={
+            <ProtectedRoute allowedRoles={['customer']} loginPath="/login/customer">
+              <CustomerApp />
+            </ProtectedRoute>
+          }
+        />
 
         {/* Customer Login */}
         <Route

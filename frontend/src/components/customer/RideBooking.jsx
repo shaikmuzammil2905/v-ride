@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ArrowLeft, ArrowUpDown, Info, Shield, Phone, MessageSquare,
   AlertTriangle, CheckCircle2, Star, Navigation, MapPin, Heart,
@@ -6,19 +6,47 @@ import {
 } from 'lucide-react';
 import MapComponent from '../common/MapComponent';
 import { useApp } from '../../context/AppContext';
-import { detectCurrentGpsWithAddress, openRazorpayCheckout } from '../../services/api';
+import { apiRequest, detectCurrentGpsWithAddress, openRazorpayCheckout, searchMapboxPlaces } from '../../services/api';
+import { getSocket } from '../../services/socket';
 
 export const RideBooking = ({ onNavigate, onBack }) => {
-  const { currentUser, setActiveRide } = useApp();
+  const { currentUser, activeRide, setActiveRide } = useApp();
   const [detectingGps, setDetectingGps] = useState(false);
   const [paymentMode, setPaymentMode] = useState('razorpay'); // 'razorpay' | 'cash'
 
   // Booking states
-  const [pickup, setPickup] = useState('19-7-326, I.P.D Colony, Miyapur, Hyderabad');
+  const [pickup, setPickup] = useState('Miyapur, Hyderabad');
   const [drop, setDrop] = useState('');
+  const [pickupCoords, setPickupCoords] = useState([17.4948, 78.3578]);
+  const [dropCoords, setDropCoords] = useState([17.4842, 78.3986]);
+  const [pickupSuggestions, setPickupSuggestions] = useState([]);
+  const [dropSuggestions, setDropSuggestions] = useState([]);
+  const [formError, setFormError] = useState('');
   const [selectedVehicle, setSelectedVehicle] = useState('bike');
   const [bookingStep, setBookingStep] = useState('select'); // 'select' | 'searching' | 'confirmed' | 'live'
-  const [rideOtp] = useState('7391');
+  const [rideOtp, setRideOtp] = useState('7391');
+  const [liveFareMap, setLiveFareMap] = useState({});
+
+  const calcDistanceKm = (c1, c2) => {
+    const toRad = (v) => (v * Math.PI) / 180;
+    const R = 6371;
+    const dLat = toRad(c2[0] - c1[0]);
+    const dLon = toRad(c2[1] - c1[1]);
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(c1[0])) * Math.cos(toRad(c2[0])) * Math.sin(dLon / 2) ** 2;
+    return Math.max(1.2, Number((2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(1)));
+  };
+  const distanceKm = calcDistanceKm(pickupCoords, dropCoords);
+
+  useEffect(() => {
+    apiRequest('/rides/estimate', {
+      method: 'POST',
+      body: JSON.stringify({ vehicleType: selectedVehicle, distanceKm })
+    }).then((res) => {
+      if (res?.success && res.fare) {
+        setLiveFareMap((prev) => ({ ...prev, [selectedVehicle]: res.fare }));
+      }
+    });
+  }, [selectedVehicle, distanceKm]);
 
   // Modals
   const [showMapModal, setShowMapModal] = useState(false);
@@ -79,6 +107,9 @@ export const RideBooking = ({ onNavigate, onBack }) => {
 
   const handleSelectDestination = (dest) => {
     setDrop(dest.title + ', ' + dest.address);
+    if (dest.coords) setDropCoords(dest.coords);
+    setDropSuggestions([]);
+    setFormError('');
   };
 
   const handleUseLiveGps = async () => {
@@ -86,37 +117,131 @@ export const RideBooking = ({ onNavigate, onBack }) => {
     const gps = await detectCurrentGpsWithAddress();
     setDetectingGps(false);
     setPickup(gps.address);
+    if (gps.lat && gps.lng) setPickupCoords([gps.lat, gps.lng]);
+    setPickupSuggestions([]);
   };
 
-  const confirmRideDispatch = (paymentId = null) => {
-    setBookingStep('searching');
-    setTimeout(() => {
+  const handlePickupChange = async (val) => {
+    setPickup(val);
+    if (val.trim().length >= 3) {
+      const results = await searchMapboxPlaces(val);
+      setPickupSuggestions(results);
+    } else {
+      setPickupSuggestions([]);
+    }
+  };
+
+  const handleDropChange = async (val) => {
+    setDrop(val);
+    setFormError('');
+    if (val.trim().length >= 3) {
+      const results = await searchMapboxPlaces(val);
+      setDropSuggestions(results);
+    } else {
+      setDropSuggestions([]);
+    }
+  };
+
+  useEffect(() => {
+    if (bookingStep !== 'searching' || !activeRide?.id) return;
+    const applyAccepted = (riderData = {}, nextStatus = 'accepted') => {
+      setActiveRide((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: nextStatus,
+              partnerName: riderData.name || prev.partnerName || 'V RIDE Partner',
+              partnerPhone: riderData.phone || prev.partnerPhone || '',
+              vehicleModel: riderData.vehicleModel || prev.vehicleModel || 'Bike',
+              partnerRating: riderData.rating || prev.partnerRating || 4.8
+            }
+          : prev
+      );
       setBookingStep('confirmed');
-      const booked = {
-        id: 'ride_' + Date.now(),
-        pickup,
-        drop: drop || 'Kukatpally Metro Station, Hyderabad',
+    };
+
+    const socket = getSocket();
+    const onJobStatus = (payload) => {
+      if (payload?.jobType === 'ride' && payload?.jobId === activeRide.id && payload?.status === 'accepted') {
+        applyAccepted(payload.rider || {}, 'accepted');
+      }
+    };
+    socket?.on('job:status_update', onJobStatus);
+
+    const poll = setInterval(async () => {
+      const res = await apiRequest(`/rides/${activeRide.id}`);
+      const r = res?.ride;
+      if (r && r.status && r.status !== 'searching') {
+        applyAccepted(
+          {
+            name: r.partner_name,
+            phone: r.partner_phone,
+            vehicleModel: r.partner_vehicle,
+            rating: r.partner_rating
+          },
+          r.status
+        );
+      }
+    }, 4000);
+
+    return () => {
+      socket?.off('job:status_update', onJobStatus);
+      clearInterval(poll);
+    };
+  }, [bookingStep, activeRide?.id]);
+
+  const confirmRideDispatch = async (paymentId = null) => {
+    setBookingStep('searching');
+    const finalDrop = drop || 'Kukatpally Metro Station, Hyderabad';
+    const fallbackFare = liveFareMap[selectedVehicle] || vehicleFares[selectedVehicle]?.fare || 68;
+
+    const res = await apiRequest('/rides/book', {
+      method: 'POST',
+      body: JSON.stringify({
+        userId: currentUser?.id || 'usr_srilatha',
+        userName: currentUser?.name || 'Sri Latha',
+        userPhone: currentUser?.phone || '+91 98765 43210',
         vehicleType: selectedVehicle,
-        fare: vehicleFares[selectedVehicle]?.fare || 68,
-        paymentId,
-        paymentMode,
-        partnerName: 'Ramesh K',
-        partnerPhone: '+91 98480 12345',
-        partnerRating: 4.8,
-        vehicleModel: selectedVehicle === 'bike' ? 'Bajaj Pulsar 150 (Yellow)' : selectedVehicle === 'auto' ? 'Bajaj RE Auto Rickshaw' : 'Maruti Suzuki Dzire',
-        vehicleNumber: 'TS 08 EA 4521',
-        otp: rideOtp,
-        status: 'arriving'
-      };
-      setActiveRide(booked);
-    }, 1500);
+        pickupLocation: pickup,
+        dropLocation: finalDrop,
+        pickupCoords,
+        dropCoords,
+        distanceKm,
+        paymentMethod: paymentMode === 'razorpay' ? 'UPI' : 'Cash'
+      })
+    });
+
+    const r = res?.ride;
+    if (r?.otp) setRideOtp(r.otp);
+    const booked = {
+      id: r?.id || 'ride_' + Date.now(),
+      pickup: r?.pickup_location || pickup,
+      drop: r?.drop_location || finalDrop,
+      vehicleType: r?.vehicle_type || selectedVehicle,
+      fare: Number(r?.fare || fallbackFare),
+      paymentId,
+      paymentMode,
+      partnerName: r?.partner_name || null,
+      partnerPhone: r?.partner_phone || null,
+      partnerRating: Number(r?.partner_rating || 4.8),
+      vehicleModel: r?.partner_vehicle || (selectedVehicle === 'bike' ? 'Bajaj Pulsar 150' : selectedVehicle === 'auto' ? 'Auto Rickshaw' : 'Cab'),
+      otp: r?.otp || rideOtp,
+      status: r?.status || 'searching'
+    };
+    setActiveRide(booked);
   };
 
   const handleBookRide = () => {
-    if (!drop) {
-      setDrop('Kukatpally Metro Station, Hyderabad');
+    if (!pickup.trim()) {
+      setFormError('Please enter a pickup location.');
+      return;
     }
-    const fare = vehicleFares[selectedVehicle]?.fare || 68;
+    if (!drop.trim()) {
+      setFormError('Please enter or tap a drop destination on the map.');
+      return;
+    }
+    setFormError('');
+    const fare = liveFareMap[selectedVehicle] || vehicleFares[selectedVehicle]?.fare || 68;
     if (paymentMode === 'razorpay') {
       openRazorpayCheckout({
         amount: fare,
@@ -210,6 +335,23 @@ export const RideBooking = ({ onNavigate, onBack }) => {
       {/* ============================================================ */}
       {bookingStep === 'select' && (
         <div className="p-3.5 space-y-3">
+          {/* LIVE INTERACTIVE MAPBOX MAP */}
+          <MapComponent
+            pickupCoords={pickupCoords}
+            dropCoords={dropCoords}
+            pickupName={pickup || 'Pickup'}
+            dropName={drop || 'Tap map to set Drop'}
+            vehicleType={selectedVehicle}
+            animated={false}
+            interactive={true}
+            height="185px"
+            onSelectLocation={(placeName, coords) => {
+              setDrop(placeName);
+              if (coords) setDropCoords(coords);
+              setFormError('');
+            }}
+          />
+
           <div className="bg-[#f9fafb] p-3.5 rounded-3xl border border-gray-200 relative space-y-3 shadow-2xs">
             {/* Pickup Location input with green dot */}
             <div className="flex items-center gap-2.5 pb-2 border-b border-gray-200/80">
@@ -221,8 +363,8 @@ export const RideBooking = ({ onNavigate, onBack }) => {
                 <input
                   type="text"
                   value={pickup}
-                  onChange={(e) => setPickup(e.target.value)}
-                  placeholder="Enter pickup point"
+                  onChange={(e) => handlePickupChange(e.target.value)}
+                  placeholder="Search pickup point"
                   className="w-full text-xs font-bold text-gray-900 bg-transparent focus:outline-none truncate"
                 />
               </div>
@@ -235,14 +377,27 @@ export const RideBooking = ({ onNavigate, onBack }) => {
                 <Navigation className="w-3 h-3" />
                 <span>{detectingGps ? '...' : 'GPS'}</span>
               </button>
-              <button
-                onClick={() => alert('Add Stop: Via stop added for multi-location rides.')}
-                className="p-1 rounded-full text-gray-400 hover:text-black hover:bg-gray-200 transition"
-                title="Add stop"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
             </div>
+
+            {pickupSuggestions.length > 0 && (
+              <div className="bg-white border border-gray-200 rounded-2xl shadow-lg divide-y divide-gray-100 max-h-40 overflow-y-auto z-30">
+                {pickupSuggestions.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setPickup(s.address);
+                      setPickupCoords(s.coords);
+                      setPickupSuggestions([]);
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs hover:bg-yellow-50"
+                  >
+                    <p className="font-bold text-gray-900 truncate">{s.title}</p>
+                    <p className="text-[10px] text-gray-500 truncate">{s.address}</p>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Drop Location input with orange pin */}
             <div className="flex items-center gap-2.5 pt-1">
@@ -254,12 +409,33 @@ export const RideBooking = ({ onNavigate, onBack }) => {
                 <input
                   type="text"
                   value={drop}
-                  onChange={(e) => setDrop(e.target.value)}
-                  placeholder="Search destination"
+                  onChange={(e) => handleDropChange(e.target.value)}
+                  placeholder="Search destination or tap map"
                   className="w-full text-xs font-bold text-gray-900 bg-transparent focus:outline-none placeholder:text-gray-400"
                 />
               </div>
             </div>
+
+            {dropSuggestions.length > 0 && (
+              <div className="bg-white border border-gray-200 rounded-2xl shadow-lg divide-y divide-gray-100 max-h-40 overflow-y-auto z-30">
+                {dropSuggestions.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setDrop(s.address);
+                      setDropCoords(s.coords);
+                      setDropSuggestions([]);
+                      setFormError('');
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs hover:bg-yellow-50"
+                  >
+                    <p className="font-bold text-gray-900 truncate">{s.title}</p>
+                    <p className="text-[10px] text-gray-500 truncate">{s.address}</p>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Swap Button */}
             <button
@@ -270,6 +446,12 @@ export const RideBooking = ({ onNavigate, onBack }) => {
               <ArrowUpDown className="w-3.5 h-3.5" />
             </button>
           </div>
+
+          {formError && (
+            <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
+              {formError}
+            </div>
+          )}
 
           {/* Action Row: Glassy Map Picker button & All Ride Options */}
           <div className="flex items-center justify-between px-1">
@@ -433,7 +615,7 @@ export const RideBooking = ({ onNavigate, onBack }) => {
               onClick={handleBookRide}
               className="glass-btn-yellow w-full py-3.5 rounded-2xl text-black font-black text-sm flex items-center justify-center gap-2 active:scale-98"
             >
-              <span>Book {vehicleFares[selectedVehicle]?.label.toUpperCase()} · ₹{vehicleFares[selectedVehicle]?.fare}</span>
+              <span>Book {vehicleFares[selectedVehicle]?.label.toUpperCase()} · ₹{liveFareMap[selectedVehicle] || vehicleFares[selectedVehicle]?.fare}</span>
               <ChevronRight className="w-4 h-4 stroke-[3]" />
             </button>
           </div>
@@ -452,7 +634,17 @@ export const RideBooking = ({ onNavigate, onBack }) => {
           <h3 className="font-black text-base text-gray-900">
             Finding nearby {vehicleFares[selectedVehicle]?.label} partners...
           </h3>
-          <p className="text-xs text-gray-500">Connecting you to top-rated verified drivers in Hyderabad</p>
+          <p className="text-xs text-gray-500">Waiting for an online rider to accept your request</p>
+          <button
+            type="button"
+            onClick={() => {
+              setBookingStep('select');
+              setActiveRide(null);
+            }}
+            className="mt-2 px-4 py-2 rounded-xl bg-gray-100 text-xs font-bold text-gray-700 hover:bg-gray-200"
+          >
+            Cancel Search
+          </button>
         </div>
       )}
 
@@ -465,11 +657,11 @@ export const RideBooking = ({ onNavigate, onBack }) => {
               <span className="text-[10px] font-bold text-gray-600 uppercase tracking-wider block">
                 Share Ride Start OTP
               </span>
-              <p className="text-2xl font-black text-black tracking-widest">{rideOtp}</p>
+              <p className="text-2xl font-black text-black tracking-widest">{activeRide?.otp || rideOtp}</p>
             </div>
             <div className="text-right">
               <span className="text-xs font-black text-emerald-700 bg-emerald-100 px-3 py-1 rounded-full inline-block">
-                Driver Arriving (3 min)
+                Driver Arriving
               </span>
             </div>
           </div>
@@ -479,14 +671,14 @@ export const RideBooking = ({ onNavigate, onBack }) => {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 rounded-full bg-yellow-400 flex items-center justify-center font-bold text-black text-base">
-                  RK
+                  {(activeRide?.partnerName || 'VR').slice(0, 2).toUpperCase()}
                 </div>
                 <div>
-                  <h4 className="font-extrabold text-sm text-gray-900">Ramesh K</h4>
+                  <h4 className="font-extrabold text-sm text-gray-900">{activeRide?.partnerName || 'V RIDE Partner'}</h4>
                   <div className="flex items-center gap-1 text-[11px] text-gray-500">
                     <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />
-                    <span className="font-bold text-gray-900">4.8</span>
-                    <span>· 1,420 rides</span>
+                    <span className="font-bold text-gray-900">{activeRide?.partnerRating || 4.8}</span>
+                    <span>· {activeRide?.vehicleModel || 'Verified Partner'}</span>
                   </div>
                 </div>
               </div>

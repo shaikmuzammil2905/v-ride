@@ -591,3 +591,23 @@ export async function detectCurrentGpsWithAddress() {
     isFallback: false
   };
 }
+
+// --- Mapbox Place Search Autocomplete ---
+export async function searchMapboxPlaces(queryText) {
+  const token = import.meta.env.VITE_MAPBOX_TOKEN || '';
+  if (!token || !queryText || queryText.trim().length < 2) return [];
+  try {
+    const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(queryText.trim())}.json?access_token=${token}&country=in&proximity=78.38,17.44&limit=5`;
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.features || []).map((f) => ({
+      id: f.id,
+      title: f.text || f.place_name,
+      address: f.place_name,
+      coords: [f.center[1], f.center[0]] // [lat, lng]
+    }));
+  } catch {
+    return [];
+  }
+}

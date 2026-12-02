@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { DEFAULT_HYDERABAD_DATA, authApiRequest } from '../services/api';
+import { getSocket, joinSocketRoom } from '../services/socket';
 
 const AppContext = createContext();
 
@@ -113,8 +114,66 @@ export const AppProvider = ({ children }) => {
   const [activePickDrop, setActivePickDrop] = useState(null);
   const [activeFoodOrder, setActiveFoodOrder] = useState(() => {
     const saved = localStorage.getItem('vride_active_food_order');
-    return saved ? JSON.parse(saved) : DEFAULT_HYDERABAD_DATA.activeFoodOrder;
+    return saved ? JSON.parse(saved) : null;
   });
+
+  // Real-time Socket.io sync for Customer active ride/order status & rider GPS
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket) return;
+    joinSocketRoom({ role: 'customer', userId: currentUser?.id });
+
+    const onJobStatus = (payload) => {
+      if (!payload) return;
+      if (payload.jobType === 'ride') {
+        setActiveRide((prev) =>
+          prev && prev.id === payload.jobId
+            ? {
+                ...prev,
+                status: payload.status,
+                ...(payload.rider
+                  ? {
+                      partnerName: payload.rider.name || prev.partnerName,
+                      partnerPhone: payload.rider.phone || prev.partnerPhone,
+                      vehicleModel: payload.rider.vehicleModel || prev.vehicleModel,
+                      partnerRating: payload.rider.rating || prev.partnerRating
+                    }
+                  : {})
+              }
+            : prev
+        );
+      } else if (payload.jobType === 'parcel') {
+        setActiveParcel((prev) => (prev && prev.id === payload.jobId ? { ...prev, status: payload.status } : prev));
+      }
+    };
+
+    const onOrderStatus = (payload) => {
+      if (!payload) return;
+      setActiveFoodOrder((prev) =>
+        prev && (prev.id === payload.orderId || prev.id?.toUpperCase() === payload.orderId?.toUpperCase())
+          ? { ...prev, status: payload.status }
+          : prev
+      );
+    };
+
+    const onRiderLocation = (loc) => {
+      if (!loc?.lat || !loc?.lng) return;
+      setCurrentPartner((prev) => ({
+        ...prev,
+        location: { ...prev.location, lat: loc.lat, lng: loc.lng, address: loc.address || prev.location?.address }
+      }));
+    };
+
+    socket.on('job:status_update', onJobStatus);
+    socket.on('order:status_update', onOrderStatus);
+    socket.on('rider:location_update', onRiderLocation);
+
+    return () => {
+      socket.off('job:status_update', onJobStatus);
+      socket.off('order:status_update', onOrderStatus);
+      socket.off('rider:location_update', onRiderLocation);
+    };
+  }, [currentUser?.id]);
 
   // Food Cart
   const [cartItems, setCartItems] = useState([

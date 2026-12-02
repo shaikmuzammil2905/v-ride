@@ -13,8 +13,12 @@ import {
   VendorSupportView
 } from './VendorSubViews';
 import { apiRequest, uploadMediaToS3, detectCurrentGpsWithAddress } from '../../services/api';
+import { getSocket, joinSocketRoom } from '../../services/socket';
+import { useApp } from '../../context/AppContext';
 
 export const VendorPanel = ({ onLogout }) => {
+  const { authUser } = useApp();
+  const resolvedRestaurantId = authUser?.restaurant_id || authUser?.restaurantId || authUser?.id || 'rest_paradise';
   const [activeTab, setActiveTab] = useState('home'); // 'home' | 'orders' | 'menu' | 'wallet' | 'profile'
   const [subPage, setSubPage] = useState(null); // null | 'order_detail' | 'item_form' | 'reports' | 'settings' | 'staff' | 'offers' | 'reviews' | 'support'
   const [period, setPeriod] = useState('Today');
@@ -25,9 +29,39 @@ export const VendorPanel = ({ onLogout }) => {
     setTimeout(() => setToast(''), 3000);
   };
 
+  // Real-time Socket.io listener for new food orders & status updates
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket) return;
+    joinSocketRoom({ role: 'vendor', restaurantId: resolvedRestaurantId });
+
+    const onNewOrder = (order) => {
+      if (!order?.id) return;
+      const formatted = {
+        id: order.id.toUpperCase(),
+        status: 'new',
+        timeAgo: 'Just now',
+        placedAt: new Date().toLocaleString('en-IN'),
+        customerName: order.user_name || 'Customer',
+        address: order.delivery_address || 'Hyderabad',
+        distance: '4.0 km',
+        items: Array.isArray(order.items) ? order.items : [],
+        packaging: 10,
+        commissionRate: 0.15
+      };
+      setOrders((prev) => (prev.some((o) => o.id === formatted.id) ? prev : [formatted, ...prev]));
+      showToast(`New Order #${formatted.id} received!`);
+    };
+
+    socket.on('order:new', onNewOrder);
+    return () => {
+      socket.off('order:new', onNewOrder);
+    };
+  }, []);
+
   const [restaurant, setRestaurant] = useState({
-    id: 'rest_paradise',
-    name: 'Paradise Biryani',
+    id: resolvedRestaurantId,
+    name: authUser?.name || 'Paradise Biryani',
     address: 'Miyapur, Hyderabad',
     code: 'RST1024',
     isOpen: true,
@@ -132,9 +166,40 @@ export const VendorPanel = ({ onLogout }) => {
 
   useEffect(() => {
     const syncDashboard = () => {
-      apiRequest(`/vendor/${restaurant.id}/dashboard`).then((res) => {
+      apiRequest(`/vendor/${resolvedRestaurantId}/dashboard`).then((res) => {
         if (res?.success && res.data) {
-          if (res.data.restaurant) setRestaurant((prev) => ({ ...prev, ...res.data.restaurant }));
+          if (res.data.restaurant) setRestaurant((prev) => ({ ...prev, ...res.data.restaurant, id: resolvedRestaurantId }));
+          if (Array.isArray(res.data.orders)) {
+            setOrders(
+              res.data.orders.map((o) => ({
+                id: o.id,
+                status: o.status === 'placed' ? 'new' : o.status,
+                timeAgo: 'Live',
+                placedAt: o.created_at ? new Date(o.created_at).toLocaleString('en-IN') : 'Today',
+                customerName: o.user_name || 'Customer',
+                address: o.delivery_address || 'Hyderabad',
+                distance: '4.0 km',
+                items: Array.isArray(o.items) ? o.items : [],
+                packaging: 10,
+                commissionRate: 0.15
+              }))
+            );
+          }
+          if (Array.isArray(res.data.menuItems)) {
+            setMenuItems(
+              res.data.menuItems.map((m) => ({
+                id: m.id,
+                name: m.name,
+                category: m.category || 'Recommended',
+                price: Number(m.price),
+                offerPrice: Number(m.original_price || m.price),
+                isVeg: m.is_veg !== false,
+                available: m.is_available !== false,
+                description: m.description || '',
+                image: m.image || '/images/food-biryani.jpg'
+              }))
+            );
+          }
           if (Array.isArray(res.data.staff) && res.data.staff.length) setStaffList(res.data.staff);
           if (Array.isArray(res.data.offers) && res.data.offers.length) setOffersList(res.data.offers);
           if (Array.isArray(res.data.reviews) && res.data.reviews.length) setReviewsList(res.data.reviews);

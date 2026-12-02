@@ -4,13 +4,15 @@ import {
   ArrowRight, ShieldCheck, Star, RotateCcw, Zap, Navigation
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { detectCurrentGpsWithAddress } from '../../services/api';
+import { apiRequest, detectCurrentGpsWithAddress } from '../../services/api';
 import DrawerMenu from '../common/DrawerMenu';
 
 export const CustomerHome = ({ onNavigate }) => {
   const { currentUser, selectedLocation, setSelectedLocation, activeFoodOrder, notifications } = useApp();
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [detectingGps, setDetectingGps] = useState(false);
+  const [popularRestaurants, setPopularRestaurants] = useState([]);
+  const [recentRide, setRecentRide] = useState(null);
 
   const handleUseCurrentGps = async () => {
     setDetectingGps(true);
@@ -26,7 +28,19 @@ export const CustomerHome = ({ onNavigate }) => {
         setSelectedLocation(`${gps.area}, ${gps.city}`);
       }
     });
-  }, []);
+    apiRequest('/food/restaurants').then((res) => {
+      if (res?.success && Array.isArray(res.restaurants)) {
+        setPopularRestaurants(res.restaurants.slice(0, 3));
+      }
+    });
+    if (currentUser?.id) {
+      apiRequest(`/rides?userId=${encodeURIComponent(currentUser.id)}`).then((res) => {
+        if (res?.success && Array.isArray(res.rides) && res.rides.length > 0) {
+          setRecentRide(res.rides[0]);
+        }
+      });
+    }
+  }, [currentUser?.id]);
   const [showDrawer, setShowDrawer] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
 
@@ -226,32 +240,34 @@ export const CustomerHome = ({ onNavigate }) => {
         </div>
       </section>
 
-      {/* 4. ACTIVE ORDER LIVE TRACKING PILL */}
-      <div className="px-3 pt-2">
-        <div
-          onClick={() => onNavigate('track')}
-          className="bg-[#11151C] text-white p-3.5 rounded-2xl shadow-lg border border-[#FFD400]/30 flex items-center justify-between cursor-pointer hover:border-[#FFD400] transition active:scale-98"
-        >
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-[#FFD400] flex items-center justify-center text-black font-bold text-lg shadow-sm">
-              🛵
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-black text-xs text-[#FFD400]">{activeFoodOrder?.etaText || 'Arriving in 8 min'}</span>
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+      {/* 4. ACTIVE ORDER LIVE TRACKING PILL (Only shown when user has an active order) */}
+      {activeFoodOrder && (
+        <div className="px-3 pt-2">
+          <div
+            onClick={() => onNavigate('track')}
+            className="bg-[#11151C] text-white p-3.5 rounded-2xl shadow-lg border border-[#FFD400]/30 flex items-center justify-between cursor-pointer hover:border-[#FFD400] transition active:scale-98"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-[#FFD400] flex items-center justify-center text-black font-bold text-lg shadow-sm">
+                🛵
               </div>
-              <p className="text-[11px] text-gray-300 font-medium truncate max-w-[160px]">
-                {activeFoodOrder?.restaurantName || 'Paradise Biryani'}
-              </p>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-black text-xs text-[#FFD400]">{activeFoodOrder.etaText || 'Order Active'}</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                </div>
+                <p className="text-[11px] text-gray-300 font-medium truncate max-w-[160px]">
+                  {activeFoodOrder.restaurantName}
+                </p>
+              </div>
             </div>
+            <button className="glass-btn-yellow px-3 py-1.5 rounded-xl text-black font-black text-xs flex items-center gap-1 active:scale-95">
+              <span>Track Live</span>
+              <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
+            </button>
           </div>
-          <button className="glass-btn-yellow px-3 py-1.5 rounded-xl text-black font-black text-xs flex items-center gap-1 active:scale-95">
-            <span>Track Live</span>
-            <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
-          </button>
         </div>
-      </div>
+      )}
 
       {/* 5. FOOD OFFER PROMO BANNER (VRIDE20) */}
       <div className="px-3 pt-3">
@@ -276,35 +292,41 @@ export const CustomerHome = ({ onNavigate }) => {
         </div>
       </div>
 
-      {/* 6. QUICK 1-TAP REBOOK ROUTE */}
-      <div className="px-3 pt-3">
-        <div className="flex items-center justify-between mb-2">
-          <h2 className="text-sm font-bold text-gray-900">Recent Route</h2>
-          <button onClick={() => onNavigate('rides')} className="text-xs font-bold text-gray-700 hover:text-black">
-            All Rides →
-          </button>
-        </div>
-        <div className="p-3.5 rounded-2xl bg-white border border-gray-200/80 shadow-xs flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-yellow-100 text-yellow-900 flex items-center justify-center text-lg">
-              🛵
-            </div>
-            <div>
-              <h3 className="font-extrabold text-xs text-gray-900">Miyapur Metro → Kukatpally</h3>
-              <p className="text-[10px] text-gray-500 font-medium">₹56–₹72 · 5.4 km · Bike Taxi</p>
-            </div>
+      {/* 6. QUICK 1-TAP REBOOK ROUTE (Only shown if user has a previous ride) */}
+      {recentRide && (
+        <div className="px-3 pt-3">
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="text-sm font-bold text-gray-900">Recent Route</h2>
+            <button onClick={() => onNavigate('rides')} className="text-xs font-bold text-gray-700 hover:text-black">
+              All Rides →
+            </button>
           </div>
-          <button
-            onClick={() => onNavigate('rides')}
-            className="glass-btn-yellow px-3.5 py-1.5 rounded-xl text-black font-extrabold text-xs flex items-center gap-1.5 active:scale-95"
-          >
-            <RotateCcw className="w-3 h-3 stroke-[2.5]" />
-            <span>Rebook</span>
-          </button>
+          <div className="p-3.5 rounded-2xl bg-white border border-gray-200/80 shadow-xs flex items-center justify-between">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-yellow-100 text-yellow-900 flex items-center justify-center text-lg shrink-0">
+                🛵
+              </div>
+              <div className="min-w-0">
+                <h3 className="font-extrabold text-xs text-gray-900 truncate">
+                  {recentRide.pickup_location} → {recentRide.drop_location}
+                </h3>
+                <p className="text-[10px] text-gray-500 font-medium">
+                  ₹{recentRide.fare} · {recentRide.distance_km || 5} km · {(recentRide.vehicle_type || 'Bike').toUpperCase()}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => onNavigate('rides')}
+              className="glass-btn-yellow px-3.5 py-1.5 rounded-xl text-black font-extrabold text-xs flex items-center gap-1.5 active:scale-95 shrink-0"
+            >
+              <RotateCcw className="w-3 h-3 stroke-[2.5]" />
+              <span>Rebook</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* 7. POPULAR RESTAURANTS IN HYDERABAD */}
+      {/* 7. POPULAR RESTAURANTS (LIVE FROM POSTGRESQL) */}
       <div className="px-3 pt-3">
         <div className="flex items-center justify-between mb-2">
           <div>
@@ -317,55 +339,40 @@ export const CustomerHome = ({ onNavigate }) => {
         </div>
 
         <div className="space-y-2.5">
-          <div
-            onClick={() => onNavigate('food')}
-            className="p-3 rounded-2xl bg-white border border-gray-200/80 shadow-xs flex items-center justify-between cursor-pointer hover:border-yellow-300 transition"
-          >
-            <div className="flex items-center gap-3">
-              <img
-                src="https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=200&auto=format&fit=crop&q=80"
-                alt="Paradise Biryani"
-                className="w-14 h-14 rounded-xl object-cover shadow-xs"
-              />
-              <div>
-                <h3 className="font-extrabold text-xs text-gray-900">Paradise Biryani</h3>
-                <div className="flex items-center gap-1.5 text-[10px] text-gray-500 mt-0.5">
-                  <span className="flex items-center gap-0.5 font-bold text-gray-900">
-                    <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" /> 4.4
-                  </span>
-                  <span>·</span><span>30–40 min</span><span>·</span>
-                  <span className="text-green-600 font-bold">50% OFF</span>
-                </div>
-                <p className="text-[10px] text-gray-400 font-medium">Authentic Chicken & Mutton Dum Biryani</p>
-              </div>
+          {popularRestaurants.length === 0 ? (
+            <div className="p-4 rounded-2xl bg-gray-50 border border-gray-100 text-center text-xs font-bold text-gray-500">
+              No restaurants available right now.
             </div>
-            <ChevronRight className="w-4 h-4 text-gray-400" />
-          </div>
-
-          <div
-            onClick={() => onNavigate('food')}
-            className="p-3 rounded-2xl bg-white border border-gray-200/80 shadow-xs flex items-center justify-between cursor-pointer hover:border-yellow-300 transition"
-          >
-            <div className="flex items-center gap-3">
-              <img
-                src="https://images.unsplash.com/photo-1513104890138-7c749659a591?w=200&auto=format&fit=crop&q=80"
-                alt="Domino's Pizza"
-                className="w-14 h-14 rounded-xl object-cover shadow-xs"
-              />
-              <div>
-                <h3 className="font-extrabold text-xs text-gray-900">Domino&apos;s Pizza</h3>
-                <div className="flex items-center gap-1.5 text-[10px] text-gray-500 mt-0.5">
-                  <span className="flex items-center gap-0.5 font-bold text-gray-900">
-                    <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" /> 4.3
-                  </span>
-                  <span>·</span><span>25–35 min</span><span>·</span>
-                  <span className="text-green-600 font-bold">Flat ₹100 OFF</span>
+          ) : (
+            popularRestaurants.map((rest) => (
+              <div
+                key={rest.id}
+                onClick={() => onNavigate('food')}
+                className="p-3 rounded-2xl bg-white border border-gray-200/80 shadow-xs flex items-center justify-between cursor-pointer hover:border-yellow-300 transition"
+              >
+                <div className="flex items-center gap-3">
+                  <img
+                    src={rest.image || 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=200&auto=format&fit=crop&q=80'}
+                    alt={rest.name}
+                    className="w-14 h-14 rounded-xl object-cover shadow-xs"
+                  />
+                  <div>
+                    <h3 className="font-extrabold text-xs text-gray-900">{rest.name}</h3>
+                    <div className="flex items-center gap-1.5 text-[10px] text-gray-500 mt-0.5">
+                      <span className="flex items-center gap-0.5 font-bold text-gray-900">
+                        <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" /> {Number(rest.rating || 4.4)}
+                      </span>
+                      <span>·</span><span>{rest.delivery_time || '30–40 min'}</span>
+                    </div>
+                    <p className="text-[10px] text-gray-400 font-medium">
+                      {Array.isArray(rest.cuisines) ? rest.cuisines.join(' · ') : (rest.cuisine || 'Indian')}
+                    </p>
+                  </div>
                 </div>
-                <p className="text-[10px] text-gray-400 font-medium">Farmhouse, Pepperoni & Garlic Breads</p>
+                <ChevronRight className="w-4 h-4 text-gray-400" />
               </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-gray-400" />
-          </div>
+            ))
+          )}
         </div>
       </div>
 

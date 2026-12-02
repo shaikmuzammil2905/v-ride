@@ -84,6 +84,7 @@ export const CustomerApp = () => {
       case 'restaurant':
         return (
           <RestaurantDetail
+            restaurantId={selectedRestaurantId}
             onBack={() => setCurrentScreen('food')}
             onNavigateToTrack={() => setCurrentScreen('track')}
           />

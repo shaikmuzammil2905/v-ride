@@ -13,8 +13,12 @@ import {
   TripCompletedScreen
 } from './RiderWorkflowViews';
 import { apiRequest, uploadMediaToS3 } from '../../services/api';
+import { getSocket, joinSocketRoom } from '../../services/socket';
+import { useApp } from '../../context/AppContext';
 
 export const RiderPanel = ({ onLogout }) => {
+  const { authUser } = useApp();
+  const resolvedRiderId = authUser?.profile_id || authUser?.id || 'ptn_ramesh';
   const [activeTab, setActiveTab] = useState('home'); // 'home' | 'wallet' | 'history' | 'profile'
   const [workflowMode, setWorkflowMode] = useState(null); // null | 'incoming' | 'ride_progress' | 'food_delivery' | 'completed'
   const [activeJob, setActiveJob] = useState(null);
@@ -28,9 +32,9 @@ export const RiderPanel = ({ onLogout }) => {
 
   // Rider Core State (synced with backend)
   const [rider, setRider] = useState({
-    id: 'ptn_ramesh',
-    name: 'Raju Kumar',
-    shortName: 'Raju',
+    id: resolvedRiderId,
+    name: authUser?.name || 'Raju Kumar',
+    shortName: (authUser?.name || 'Raju').split(' ')[0],
     phone: '+91 97034 56789',
     vehicleType: 'Bike',
     vehicleModel: 'Honda Activa 6G',
@@ -43,14 +47,15 @@ export const RiderPanel = ({ onLogout }) => {
     bankLabel: 'SBI ···· 4821 (UPI Enabled)'
   });
 
+  const isDemoRider = resolvedRiderId === 'ptn_ramesh';
   const [todayStats, setTodayStats] = useState({
-    earnings: 1248,
-    compare: '+12%',
-    trips: 16,
-    onlineTime: '6h 20m',
-    incentiveCurrent: 400,
+    earnings: isDemoRider ? 1248 : 0,
+    compare: '+0%',
+    trips: isDemoRider ? 16 : 0,
+    onlineTime: isDemoRider ? '6h 20m' : '0h 0m',
+    incentiveCurrent: isDemoRider ? 400 : 0,
     incentiveTarget: 600,
-    incentivePercent: 67
+    incentivePercent: isDemoRider ? 67 : 0
   });
 
   const [notifications, setNotifications] = useState([
@@ -103,9 +108,15 @@ export const RiderPanel = ({ onLogout }) => {
   // Sync with backend on mount + poll every 15s
   useEffect(() => {
     const syncRider = () => {
-      apiRequest(`/rider/${rider.id}/dashboard`).then((res) => {
+      apiRequest(`/rider/${resolvedRiderId}/dashboard`).then((res) => {
         if (res?.success && res.data?.rider) {
-          setRider((prev) => ({ ...prev, ...res.data.rider }));
+          setRider((prev) => ({ ...prev, ...res.data.rider, id: resolvedRiderId }));
+        }
+        if (Array.isArray(res?.data?.transactions)) {
+          setTransactions(res.data.transactions);
+        }
+        if (Array.isArray(res?.data?.history)) {
+          setHistoryRecords(res.data.history);
         }
       });
     };
@@ -113,6 +124,25 @@ export const RiderPanel = ({ onLogout }) => {
     const timer = setInterval(syncRider, 15000);
     return () => clearInterval(timer);
   }, []);
+
+  // Real-time Socket.io listener for incoming rides, food, and parcel jobs
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket) return;
+    joinSocketRoom({ role: 'rider', riderId: rider.id });
+
+    const onNewJob = (job) => {
+      if (!rider.isOnline) return;
+      setActiveJob((prev) => prev || job);
+      setWorkflowMode((prev) => prev || 'incoming');
+      showToast(`New ${job?.jobType || 'ride'} request received!`);
+    };
+
+    socket.on('job:new', onNewJob);
+    return () => {
+      socket.off('job:new', onNewJob);
+    };
+  }, [rider.id, rider.isOnline]);
 
   // Live Rider GPS Tracking when ON DUTY
   useEffect(() => {
@@ -180,6 +210,22 @@ export const RiderPanel = ({ onLogout }) => {
             distance: '4.1 km',
             estTime: '16 min',
             otp: '8375'
+          }
+        : jobType === 'parcel'
+        ? {
+            id: 'job_prc_' + Date.now(),
+            jobType: 'parcel',
+            pickupTitle: 'Miyapur, Hyderabad',
+            pickupAddress: 'Miyapur, Hyderabad',
+            dropTitle: 'Gachibowli, Hyderabad',
+            dropAddress: 'Gachibowli, Hyderabad',
+            customerName: 'Anil Kumar',
+            fare: 85,
+            platformFee: 9,
+            tips: 0,
+            distance: '6.0 km',
+            estTime: '20 min',
+            otp: '6192'
           }
         : {
             id: 'job_rd_' + Date.now(),
@@ -396,19 +442,10 @@ export const RiderPanel = ({ onLogout }) => {
               </button>
             );
           })}
-          <div className="pt-4 mt-4 border-t border-white/10 space-y-1.5">
-            <button
-              onClick={() => triggerIncomingJob('ride')}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-[#FFD000] text-left"
-            >
-              ⚡ Simulate Ride Alert
-            </button>
-            <button
-              onClick={() => triggerIncomingJob('food')}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-emerald-400 text-left"
-            >
-              🍴 Simulate Food Alert
-            </button>
+          <div className="pt-4 mt-4 border-t border-white/10">
+            <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-gray-400">
+              {rider.isOnline ? 'Listening for live jobs...' : 'Go On Duty to receive jobs'}
+            </p>
           </div>
         </aside>
 
@@ -634,7 +671,7 @@ export const RiderPanel = ({ onLogout }) => {
                 <div className="grid grid-cols-2 gap-3">
                   <button
                     type="button"
-                    onClick={() => triggerIncomingJob('ride')}
+                    onClick={() => showToast(rider.isOnline ? 'On Duty — waiting for live ride requests' : 'Switch ON DUTY first to receive ride requests')}
                     className="bg-white p-3.5 rounded-2xl border border-gray-200 shadow-xs text-left hover:border-[#FFD000] transition active:scale-98 flex flex-col justify-between"
                   >
                     <div className="flex items-center justify-between w-full">
@@ -651,7 +688,7 @@ export const RiderPanel = ({ onLogout }) => {
 
                   <button
                     type="button"
-                    onClick={() => triggerIncomingJob('food')}
+                    onClick={() => showToast(rider.isOnline ? 'On Duty — waiting for live food orders' : 'Switch ON DUTY first to receive food orders')}
                     className="bg-white p-3.5 rounded-2xl border border-gray-200 shadow-xs text-left hover:border-[#FFD000] transition active:scale-98 flex flex-col justify-between"
                   >
                     <div className="flex items-center justify-between w-full">

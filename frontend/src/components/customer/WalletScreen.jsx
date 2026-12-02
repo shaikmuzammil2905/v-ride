@@ -10,20 +10,16 @@ export const WalletScreen = () => {
   const [isPaying, setIsPaying] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState('');
 
-  const [transactions, setTransactions] = useState([
-    { id: 'tx_1', type: 'credit', title: 'Wallet Top Up via Razorpay UPI', date: '18 Nov 2026', amount: 1000, status: 'paid' },
-    { id: 'tx_2', type: 'debit', title: 'Bike Ride to Kukatpally', date: '21 Nov 2026', amount: 68, status: 'paid' },
-    { id: 'tx_3', type: 'debit', title: 'Parcel to Gachibowli', date: '20 Nov 2026', amount: 85, status: 'paid' },
-    { id: 'tx_4', type: 'debit', title: 'Pick & Drop to Banjara Hills', date: '19 Nov 2026', amount: 75, status: 'paid' }
-  ]);
+  const [transactions, setTransactions] = useState([]);
 
   useEffect(() => {
-    apiRequest('/payments/transactions').then((res) => {
-      if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
-        setTransactions(res.data);
+    const uid = currentUser?.id || 'usr_srilatha';
+    apiRequest(`/wallet?userId=${encodeURIComponent(uid)}`).then((res) => {
+      if (res?.success && Array.isArray(res.transactions)) {
+        setTransactions(res.transactions);
       }
     });
-  }, []);
+  }, [currentUser?.id]);
 
   const handleRazorpayTopup = () => {
     const amt = Number(topupAmount);

@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { query, withTransaction } from '../config/db.js';
+import { emitSocketEvent } from '../config/socket.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'vride_jwt_secure_key_2026_hyderabad';
 
@@ -195,6 +196,7 @@ export const riderPanelController = {
         'INSERT INTO rider_tracking_history (id, rider_id, lat, lng, order_id) VALUES ($1,$2,$3,$4,$5)',
         ['trk_' + uuidv4().slice(0, 8), riderId, Number(lat), Number(lng), orderId]
       );
+      emitSocketEvent('rider:location_update', { riderId, orderId, ...locObj });
       return res.json({ success: true, location: locObj });
     } catch (err) {
       console.error('Update rider location error:', err);
@@ -330,8 +332,9 @@ export const riderPanelController = {
     try {
       const { jobId } = req.params;
       const { jobType = 'ride', stage } = req.body;
-      const table = jobType === 'food' ? 'food_orders' : 'rides';
+      const table = jobType === 'food' ? 'food_orders' : jobType === 'parcel' ? 'parcels' : 'rides';
       await query(`UPDATE ${table} SET status = $1, updated_at = NOW() WHERE id = $2`, [stage, jobId]);
+      emitSocketEvent('job:status_update', { jobId, jobType, status: stage });
       return res.json({ success: true, jobId, stage });
     } catch (err) {
       return res.status(500).json({ success: false, message: 'Failed to update job stage' });
@@ -342,23 +345,49 @@ export const riderPanelController = {
     try {
       const { jobId } = req.params;
       const { jobType = 'ride', riderId = 'ptn_ramesh' } = req.body;
-      const table = jobType === 'food' ? 'food_orders' : 'rides';
-      const { rows } = await query(`SELECT assigned_rider_id FROM ${table} WHERE id = $1 LIMIT 1`, [jobId]);
+      const table = jobType === 'food' ? 'food_orders' : jobType === 'parcel' ? 'parcels' : 'rides';
+      const { rows } = await query(`SELECT * FROM ${table} WHERE id = $1 LIMIT 1`, [jobId]).catch(() => ({ rows: [] }));
       const existing = rows[0];
 
       if (existing && existing.assigned_rider_id && existing.assigned_rider_id !== riderId) {
         return res.status(409).json({ success: false, message: 'Job already accepted by another rider' });
       }
 
+      const { rows: pRows } = await query('SELECT id, name, phone, vehicle_model, vehicle_number, rating FROM partners WHERE id = $1 LIMIT 1', [riderId]);
+      const p = pRows[0] || { id: riderId, name: 'V RIDE Partner', phone: '', vehicle_model: 'Bike', vehicle_number: '', rating: 4.8 };
+      const vehicleDisplay = p.vehicle_number ? `${p.vehicle_model || 'Bike'} (${p.vehicle_number})` : (p.vehicle_model || 'Bike');
+
       if (existing) {
         const nextStatus = jobType === 'food' ? 'accepted_by_rider' : 'accepted';
-        await query(
-          `UPDATE ${table} SET assigned_rider_id = $1, status = $2, updated_at = NOW() WHERE id = $3`,
-          [riderId, nextStatus, jobId]
-        );
+        if (jobType === 'parcel') {
+          await query(
+            `UPDATE parcels SET partner_id = $1, partner_name = $2, partner_phone = $3, status = $4, updated_at = NOW() WHERE id = $5`,
+            [riderId, p.name, p.phone || '', nextStatus, jobId]
+          );
+        } else if (jobType === 'food') {
+          await query(
+            `UPDATE food_orders SET assigned_rider_id = $1, partner_id = $1, partner_name = $2, partner_phone = $3, status = $4, updated_at = NOW() WHERE id = $5`,
+            [riderId, p.name, p.phone || '', nextStatus, jobId]
+          );
+        } else {
+          await query(
+            `UPDATE rides SET assigned_rider_id = $1, partner_id = $1, partner_name = $2, partner_phone = $3, partner_vehicle = $4, partner_rating = $5, status = $6, updated_at = NOW() WHERE id = $7`,
+            [riderId, p.name, p.phone || '', vehicleDisplay, Number(p.rating || 4.8), nextStatus, jobId]
+          );
+        }
       }
 
-      return res.json({ success: true, jobId, status: 'accepted' });
+      const riderInfo = {
+        id: p.id,
+        name: p.name,
+        phone: p.phone || '+91 98480 12345',
+        vehicleModel: vehicleDisplay,
+        vehicleNumber: p.vehicle_number || '',
+        rating: Number(p.rating || 4.8)
+      };
+
+      emitSocketEvent('job:status_update', { jobId, jobType, status: 'accepted', riderId, rider: riderInfo });
+      return res.json({ success: true, jobId, status: 'accepted', rider: riderInfo });
     } catch (err) {
       return res.status(500).json({ success: false, message: 'Failed to accept job' });
     }
@@ -414,6 +443,14 @@ export const riderPanelController = {
             await client.query(
               `INSERT INTO food_orders (id, delivery_address, total, status) VALUES ($1,$2,$3,'completed')`,
               [jobId, drop, Number(fare)]
+            );
+          }
+        } else if (jobType === 'parcel') {
+          const { rowCount } = await client.query("UPDATE parcels SET status = 'delivered', updated_at = NOW() WHERE id = $1", [jobId]);
+          if (rowCount === 0) {
+            await client.query(
+              `INSERT INTO parcels (id, pickup_address, drop_address, fare, status) VALUES ($1,$2,$3,$4,'delivered')`,
+              [jobId, pickup, drop, Number(fare)]
             );
           }
         } else {
@@ -672,6 +709,11 @@ export const vendorPanelController = {
         `UPDATE food_orders SET status = $1, rejection_reason = COALESCE($2, rejection_reason), updated_at = NOW() WHERE id = $3 RETURNING *`,
         [status, reason || null, orderId]
       );
+      emitSocketEvent('order:status_update', {
+        orderId,
+        status,
+        order: rows[0] || { id: orderId, status }
+      });
       return res.json({ success: true, data: rows[0] || { id: orderId, status } });
     } catch (err) {
       return res.status(500).json({ success: false, message: 'Failed to transition order' });

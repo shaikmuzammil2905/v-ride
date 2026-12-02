@@ -146,7 +146,7 @@ export async function ensureBucketCors() {
             AllowedHeaders: ['*'],
             AllowedMethods: ['GET', 'PUT', 'HEAD'],
             AllowedOrigins: [
-              'https://v-ride-sbo5.vercel.app',
+              'http://18.60.99.71',
               'http://localhost:5173',
               'http://localhost:3000',
               '*'

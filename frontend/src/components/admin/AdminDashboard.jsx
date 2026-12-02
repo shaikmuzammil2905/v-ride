@@ -104,16 +104,26 @@ export const AdminDashboard = ({ onLogout }) => {
   const [onboardingApps, setOnboardingApps] = useState([]);
 
   const syncAll = async () => {
-    const [ticketsRes, adminsRes, auditRes, onboardRes, trackingRes] = await Promise.all([
+    const [ticketsRes, adminsRes, auditRes, onboardRes, trackingRes, ordersRes, usersRes, payoutsRes] = await Promise.all([
       apiRequest('/support/tickets'),
       apiRequest('/admin/accounts'),
       apiRequest('/admin/audit-logs'),
       apiRequest('/admin/onboarding'),
-      apiRequest('/tracking/active')
+      apiRequest('/tracking/active'),
+      apiRequest('/admin/orders'),
+      apiRequest('/admin/users'),
+      apiRequest('/admin/payouts')
     ]);
-    if (ticketsRes?.success && ticketsRes.data?.length) setTickets(ticketsRes.data);
-    if (adminsRes?.success && adminsRes.data?.length) setAdminAccounts(adminsRes.data);
-    if (auditRes?.success && auditRes.data?.length) setAuditLogs(auditRes.data);
+    if (ticketsRes?.success && Array.isArray(ticketsRes.data)) setTickets(ticketsRes.data);
+    if (adminsRes?.success && Array.isArray(adminsRes.data)) setAdminAccounts(adminsRes.data);
+    if (auditRes?.success && Array.isArray(auditRes.data)) setAuditLogs(auditRes.data);
+    if (usersRes?.success && Array.isArray(usersRes.data)) setCustomers(usersRes.data);
+    if (payoutsRes?.success && Array.isArray(payoutsRes.data)) setPayouts(payoutsRes.data);
+    if (ordersRes?.success && ordersRes.data) {
+      if (Array.isArray(ordersRes.data.rides)) setRides(ordersRes.data.rides);
+      if (Array.isArray(ordersRes.data.foodOrders)) setFoodOrders(ordersRes.data.foodOrders);
+      if (Array.isArray(ordersRes.data.parcels)) setParcels(ordersRes.data.parcels);
+    }
 
     if (onboardRes?.success && onboardRes.data) {
       setOnboardingApps(onboardRes.data.all || []);

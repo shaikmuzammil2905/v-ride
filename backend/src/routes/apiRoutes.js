@@ -99,63 +99,63 @@ router.get('/partner/:id/jobs', partnerController.getJobs);
 router.post('/partner/withdrawal', partnerController.requestWithdrawal);
 
 // --- Admin & Management Full CRUD Routes ---
-router.get('/admin/stats', adminController.getDashboardStats);
-router.get('/admin/all-data', adminController.getAllData);
-router.put('/admin/partners/:id/verify', adminController.verifyPartner);
-router.put('/admin/pricing', adminController.updatePricing);
-router.put('/admin/payouts/:id', adminController.updatePayout);
-router.post('/admin/broadcast', adminController.broadcastNotification);
+router.get('/admin/stats', requireAuth, requireRole('admin', 'super_admin'), adminController.getDashboardStats);
+router.get('/admin/all-data', requireAuth, requireRole('admin', 'super_admin'), adminController.getAllData);
+router.put('/admin/partners/:id/verify', requireAuth, requireRole('admin', 'super_admin'), adminController.verifyPartner);
+router.put('/admin/pricing', requireAuth, requireRole('admin', 'super_admin'), adminController.updatePricing);
+router.put('/admin/payouts/:id', requireAuth, requireRole('admin', 'super_admin'), adminController.updatePayout);
+router.post('/admin/broadcast', requireAuth, requireRole('admin', 'super_admin'), adminController.broadcastNotification);
 
 // Users CRUD
-router.get('/admin/users', usersCrud.list);
-router.post('/admin/users', usersCrud.create);
-router.put('/admin/users/:id', usersCrud.update);
-router.delete('/admin/users/:id', usersCrud.remove);
+router.get('/admin/users', requireAuth, requireRole('admin', 'super_admin'), usersCrud.list);
+router.post('/admin/users', requireAuth, requireRole('admin', 'super_admin'), usersCrud.create);
+router.put('/admin/users/:id', requireAuth, requireRole('admin', 'super_admin'), usersCrud.update);
+router.delete('/admin/users/:id', requireAuth, requireRole('admin', 'super_admin'), usersCrud.remove);
 
 // Partners CRUD
-router.get('/admin/partners', partnersCrud.list);
-router.post('/admin/partners', partnersCrud.create);
-router.put('/admin/partners/:id', partnersCrud.update);
-router.delete('/admin/partners/:id', partnersCrud.remove);
+router.get('/admin/partners', requireAuth, requireRole('admin', 'super_admin'), partnersCrud.list);
+router.post('/admin/partners', requireAuth, requireRole('admin', 'super_admin'), partnersCrud.create);
+router.put('/admin/partners/:id', requireAuth, requireRole('admin', 'super_admin'), partnersCrud.update);
+router.delete('/admin/partners/:id', requireAuth, requireRole('admin', 'super_admin'), partnersCrud.remove);
 
 // Restaurants & Menu Items CRUD
-router.get('/admin/restaurants', restaurantsCrud.list);
-router.post('/admin/restaurants', restaurantsCrud.create);
-router.put('/admin/restaurants/:id', restaurantsCrud.update);
-router.delete('/admin/restaurants/:id', restaurantsCrud.remove);
+router.get('/admin/restaurants', requireAuth, requireRole('admin', 'super_admin'), restaurantsCrud.list);
+router.post('/admin/restaurants', requireAuth, requireRole('admin', 'super_admin'), restaurantsCrud.create);
+router.put('/admin/restaurants/:id', requireAuth, requireRole('admin', 'super_admin'), restaurantsCrud.update);
+router.delete('/admin/restaurants/:id', requireAuth, requireRole('admin', 'super_admin'), restaurantsCrud.remove);
 
-router.get('/admin/menu-items', menuItemsCrud.list);
-router.post('/admin/menu-items', menuItemsCrud.create);
-router.put('/admin/menu-items/:id', menuItemsCrud.update);
-router.delete('/admin/menu-items/:id', menuItemsCrud.remove);
+router.get('/admin/menu-items', requireAuth, requireRole('vendor', 'admin', 'super_admin'), menuItemsCrud.list);
+router.post('/admin/menu-items', requireAuth, requireRole('vendor', 'admin', 'super_admin'), menuItemsCrud.create);
+router.put('/admin/menu-items/:id', requireAuth, requireRole('vendor', 'admin', 'super_admin'), menuItemsCrud.update);
+router.delete('/admin/menu-items/:id', requireAuth, requireRole('vendor', 'admin', 'super_admin'), menuItemsCrud.remove);
 
 // Banners CRUD
-router.get('/admin/banners', bannersCrud.list);
-router.post('/admin/banners', bannersCrud.create);
-router.put('/admin/banners/:id', bannersCrud.update);
-router.delete('/admin/banners/:id', bannersCrud.remove);
+router.get('/admin/banners', requireAuth, requireRole('admin', 'super_admin'), bannersCrud.list);
+router.post('/admin/banners', requireAuth, requireRole('admin', 'super_admin'), bannersCrud.create);
+router.put('/admin/banners/:id', requireAuth, requireRole('admin', 'super_admin'), bannersCrud.update);
+router.delete('/admin/banners/:id', requireAuth, requireRole('admin', 'super_admin'), bannersCrud.remove);
 
 // Coupons CRUD
-router.get('/admin/coupons', couponsCrud.list);
-router.post('/admin/coupons', couponsCrud.create);
-router.put('/admin/coupons/:id', couponsCrud.update);
-router.delete('/admin/coupons/:id', couponsCrud.remove);
+router.get('/admin/coupons', requireAuth, requireRole('admin', 'super_admin'), couponsCrud.list);
+router.post('/admin/coupons', requireAuth, requireRole('admin', 'super_admin'), couponsCrud.create);
+router.put('/admin/coupons/:id', requireAuth, requireRole('admin', 'super_admin'), couponsCrud.update);
+router.delete('/admin/coupons/:id', requireAuth, requireRole('admin', 'super_admin'), couponsCrud.remove);
 
 // Pricing CRUD
-router.get('/admin/pricing-rules', pricingCrud.list);
-router.post('/admin/pricing-rules', pricingCrud.create);
-router.put('/admin/pricing-rules/:id', pricingCrud.update);
-router.delete('/admin/pricing-rules/:id', pricingCrud.remove);
+router.get('/admin/pricing-rules', requireAuth, requireRole('admin', 'super_admin'), pricingCrud.list);
+router.post('/admin/pricing-rules', requireAuth, requireRole('admin', 'super_admin'), pricingCrud.create);
+router.put('/admin/pricing-rules/:id', requireAuth, requireRole('admin', 'super_admin'), pricingCrud.update);
+router.delete('/admin/pricing-rules/:id', requireAuth, requireRole('admin', 'super_admin'), pricingCrud.remove);
 
 // Payouts CRUD
-router.get('/admin/payouts', payoutsCrud.list);
-router.post('/admin/payouts', payoutsCrud.create);
-router.delete('/admin/payouts/:id', payoutsCrud.remove);
+router.get('/admin/payouts', requireAuth, requireRole('admin', 'super_admin'), payoutsCrud.list);
+router.post('/admin/payouts', requireAuth, requireRole('admin', 'super_admin'), payoutsCrud.create);
+router.delete('/admin/payouts/:id', requireAuth, requireRole('admin', 'super_admin'), payoutsCrud.remove);
 
 // Orders Management CRUD
-router.get('/admin/orders', ordersManagementController.listAll);
-router.put('/admin/orders/:type/:id', ordersManagementController.updateOrder);
-router.delete('/admin/orders/:type/:id', ordersManagementController.deleteOrder);
+router.get('/admin/orders', requireAuth, requireRole('admin', 'super_admin'), ordersManagementController.listAll);
+router.put('/admin/orders/:type/:id', requireAuth, requireRole('admin', 'super_admin'), ordersManagementController.updateOrder);
+router.delete('/admin/orders/:type/:id', requireAuth, requireRole('admin', 'super_admin'), ordersManagementController.deleteOrder);
 
 // --- Wallet Routes ---
 router.get('/wallet', walletController.getBalance);

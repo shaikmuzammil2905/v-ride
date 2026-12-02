@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Menu, Bell, Utensils, MapPin, ChevronDown, Search,
   Star, ChevronRight, Mic, ShoppingBag
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiRequest } from '../../services/api';
 import DrawerMenu from '../common/DrawerMenu';
 
 const DELIVERY_LOCATIONS = [
@@ -87,35 +88,27 @@ export const FoodOrdering = ({ onNavigate, onSelectRestaurant }) => {
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [cartCounts, setCartCounts] = useState({});
 
-  const restaurants = [
-    {
-      id: 'rest_paradise',
-      name: 'Paradise Biryani',
-      rating: 4.5,
-      cuisines: ['Biryani', 'Indian', 'Hyderabadi'],
-      deliveryTime: '30–40 min',
-      tag: '50% OFF',
-      image: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=500&auto=format&fit=crop&q=80'
-    },
-    {
-      id: 'rest_cakezone',
-      name: 'Cheesecakes By CakeZone',
-      rating: 4.1,
-      cuisines: ['Desserts', 'Bakery'],
-      deliveryTime: '45–55 MINS',
-      tag: '50% off upto ₹100',
-      image: 'https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=500&auto=format&fit=crop&q=80'
-    },
-    {
-      id: 'rest_dominos',
-      name: "Domino's Pizza",
-      rating: 4.3,
-      cuisines: ['Pizzas', 'Italian', 'Pastas'],
-      deliveryTime: '20–30 min',
-      tag: 'Flat ₹100 OFF',
-      image: 'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=500&auto=format&fit=crop&q=80'
-    }
-  ];
+  const [restaurants, setRestaurants] = useState([]);
+  const [loadingRestaurants, setLoadingRestaurants] = useState(true);
+
+  useEffect(() => {
+    apiRequest('/food/restaurants').then((res) => {
+      setLoadingRestaurants(false);
+      if (res?.success && Array.isArray(res.restaurants)) {
+        setRestaurants(
+          res.restaurants.map((r) => ({
+            id: r.id,
+            name: r.name,
+            rating: Number(r.rating || 4.4),
+            cuisines: Array.isArray(r.cuisines) ? r.cuisines : (r.cuisine ? [r.cuisine] : ['Indian']),
+            deliveryTime: r.delivery_time || '30–40 min',
+            tag: r.is_featured ? 'Featured' : 'Available',
+            image: r.image || 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=500&auto=format&fit=crop&q=80'
+          }))
+        );
+      }
+    });
+  }, []);
 
   const handleAddMeal = (meal) => {
     setCartCounts((prev) => ({ ...prev, [meal.id]: (prev[meal.id] || 0) + 1 }));
@@ -328,79 +321,26 @@ export const FoodOrdering = ({ onNavigate, onSelectRestaurant }) => {
             })}
           </div>
         </section>
-
-        <section className="rounded-2xl border border-[#FDE68A]/60 bg-[#FFFBE6] p-3">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-lg bg-[#11151C] px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-white">
-                99 STORE
-              </span>
-              <h3 className="text-xs font-extrabold text-[#11151C] sm:text-sm">
-                Meals at ₹99 + Free Delivery
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSelectedCategory(null)}
-              className="text-xs font-bold text-[#D97706] hover:text-[#B45309]"
-            >
-              View All &rarr;
-            </button>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            {visibleMeals.map((meal) => {
-              const count = cartCounts[meal.id] || 0;
-              return (
-                <div
-                  key={meal.id}
-                  className="flex flex-col justify-between rounded-2xl border border-gray-100 bg-white p-2 shadow-sm transition hover:shadow-md"
-                >
-                  <div>
-                    <div className="relative overflow-hidden rounded-xl bg-gray-50">
-                      <img src={meal.image} alt={meal.name} className="h-20 w-full object-cover" />
-                      {meal.isVeg && (
-                        <span
-                          aria-label="Pure Veg"
-                          className="absolute left-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-sm border border-green-700 bg-white"
-                        >
-                          <span className="h-2 w-2 rounded-full bg-green-700" />
-                        </span>
-                      )}
-                    </div>
-
-                    <h4 className="mt-2 truncate text-[11px] font-bold text-[#11151C]">
-                      {meal.name}
-                    </h4>
-
-                    <div className="mt-0.5 flex items-baseline gap-1.5">
-                      <span className="text-xs font-extrabold text-[#11151C]">₹{meal.price}</span>
-                      <span className="text-[10px] font-medium text-gray-400 line-through">
-                        ₹{meal.originalPrice}
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => handleAddMeal(meal)}
-                    className="mt-2 w-full rounded-full bg-[#FFD400] py-1.5 text-[10px] font-black uppercase tracking-wide text-[#11151C] shadow-xs transition hover:bg-[#F5C400] active:scale-[0.98]"
-                  >
-                    {count > 0 ? `+ ADD (${count})` : '+ ADD'}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </section>
       </div>
 
       {/* 6. TOP RESTAURANTS TO EXPLORE */}
       <div className="px-3 space-y-3 pb-3">
         <div className="flex items-center justify-between">
           <h3 className="font-black text-sm text-gray-900">Top Restaurants to Explore</h3>
-          <span className="text-xs font-bold text-gray-500">137 Available</span>
+          <span className="text-xs font-bold text-gray-500">{restaurants.length} Available</span>
         </div>
+
+        {loadingRestaurants && (
+          <div className="p-6 text-center text-xs font-bold text-gray-500 bg-gray-50 rounded-2xl border border-gray-100">
+            Loading restaurants...
+          </div>
+        )}
+
+        {!loadingRestaurants && restaurants.filter((r) => !searchQuery || r.name.toLowerCase().includes(searchQuery.toLowerCase())).length === 0 && (
+          <div className="p-6 text-center text-xs font-bold text-gray-500 bg-gray-50 rounded-2xl border border-gray-100">
+            No restaurants available right now.
+          </div>
+        )}
 
         {restaurants
           .filter((r) => !searchQuery || r.name.toLowerCase().includes(searchQuery.toLowerCase()))
