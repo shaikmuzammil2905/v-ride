@@ -20,3 +20,11 @@ if (!fs.existsSync(viteBin) && !fs.existsSync(rootViteBin)) {
 
 console.log('Running frontend build...');
 execSync('npm run build', { cwd: frontendDir, stdio: 'inherit' });
+
+const frontendDist = path.join(frontendDir, 'dist');
+const rootDist = path.join(__dirname, 'dist');
+if (fs.existsSync(frontendDist)) {
+  fs.rmSync(rootDist, { recursive: true, force: true });
+  fs.cpSync(frontendDist, rootDist, { recursive: true });
+  console.log('Synced frontend/dist to root dist/ for Vercel.');
+}
