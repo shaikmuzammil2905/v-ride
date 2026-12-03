@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { DEFAULT_HYDERABAD_DATA, authApiRequest } from '../services/api';
+import { DEFAULT_HYDERABAD_DATA, authApiRequest, detectCurrentGpsWithAddress } from '../services/api';
 import { getSocket, joinSocketRoom } from '../services/socket';
 
 const AppContext = createContext();
@@ -105,8 +105,69 @@ export const AppProvider = ({ children }) => {
     return saved ? JSON.parse(saved) : DEFAULT_HYDERABAD_DATA.partner;
   });
 
-  // Customer selected location
-  const [selectedLocation, setSelectedLocation] = useState('Miyapur, Hyderabad');
+  // Customer selected location (persisted and shared across Home, Rides, Food, Parcel)
+  const [selectedLocation, setSelectedLocationState] = useState(() => {
+    return localStorage.getItem('vride_selected_location') || 'Select Location';
+  });
+  const [selectedAddress, setSelectedAddressState] = useState(() => {
+    return localStorage.getItem('vride_selected_address') || localStorage.getItem('vride_selected_location') || '';
+  });
+  const [selectedCoords, setSelectedCoordsState] = useState(() => {
+    try {
+      const raw = localStorage.getItem('vride_selected_coords');
+      const parsed = raw ? JSON.parse(raw) : null;
+      return Array.isArray(parsed) && parsed.length >= 2 ? parsed : [17.4483, 78.3915];
+    } catch {
+      return [17.4483, 78.3915];
+    }
+  });
+
+  const updateLocation = useCallback(({ label, address, coords, manual = true }) => {
+    const cleanLabel = (label || address || '').trim();
+    if (cleanLabel) {
+      setSelectedLocationState(cleanLabel);
+      localStorage.setItem('vride_selected_location', cleanLabel);
+    }
+    const cleanAddress = (address || label || '').trim();
+    if (cleanAddress) {
+      setSelectedAddressState(cleanAddress);
+      localStorage.setItem('vride_selected_address', cleanAddress);
+    }
+    if (Array.isArray(coords) && coords.length >= 2 && Number.isFinite(coords[0]) && Number.isFinite(coords[1])) {
+      setSelectedCoordsState(coords);
+      localStorage.setItem('vride_selected_coords', JSON.stringify(coords));
+    }
+    if (manual) {
+      localStorage.setItem('vride_location_manual', '1');
+    }
+  }, []);
+
+  const setSelectedLocation = useCallback(
+    (loc) => {
+      updateLocation({ label: loc, address: loc, manual: true });
+    },
+    [updateLocation]
+  );
+
+  // Auto-detect real location on initial load if the user has not chosen a manual location yet
+  useEffect(() => {
+    const hasManual = localStorage.getItem('vride_location_manual') === '1';
+    if (hasManual && localStorage.getItem('vride_selected_location')) return;
+    let active = true;
+    detectCurrentGpsWithAddress().then((gps) => {
+      if (!active || !gps) return;
+      const label = gps.shortLabel || (gps.area && gps.city ? `${gps.area}, ${gps.city}` : gps.city);
+      if (label) {
+        updateLocation({
+          label,
+          address: gps.address || label,
+          coords: [gps.lat, gps.lng],
+          manual: false
+        });
+      }
+    });
+    return () => { active = false; };
+  }, [updateLocation]);
 
   // Customer Active Booking / Order states
   const [activeRide, setActiveRide] = useState(null);
@@ -264,6 +325,9 @@ export const AppProvider = ({ children }) => {
         setCurrentPartner,
         selectedLocation,
         setSelectedLocation,
+        selectedAddress,
+        selectedCoords,
+        updateLocation,
         activeRide,
         setActiveRide,
         activeParcel,

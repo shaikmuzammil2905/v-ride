@@ -6,13 +6,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { apiRequest } from '../../services/api';
 import DrawerMenu from '../common/DrawerMenu';
-
-const DELIVERY_LOCATIONS = [
-  'Miyapur, Hyderabad',
-  'Kukatpally, Hyderabad',
-  'Madhapur, Hyderabad',
-  'Gachibowli, Hyderabad'
-];
+import LocationPickerModal from '../common/LocationPickerModal';
 
 // Real Food Photography matching image copy 44.png (Zero emojis)
 const FOOD_CATEGORIES = [
@@ -79,7 +73,7 @@ const NINETY_NINE_MEALS = [
 ];
 
 export const FoodOrdering = ({ onNavigate, onSelectRestaurant }) => {
-  const { selectedLocation, setSelectedLocation, cartCount, cartSubtotal, addToCart } = useApp();
+  const { selectedLocation, cartCount, cartSubtotal, addToCart } = useApp();
   const [locationOpen, setLocationOpen] = useState(false);
   const [showDrawer, setShowDrawer] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -99,6 +93,7 @@ export const FoodOrdering = ({ onNavigate, onSelectRestaurant }) => {
           res.restaurants.map((r) => ({
             id: r.id,
             name: r.name,
+            address: r.address || '',
             rating: Number(r.rating || 4.4),
             cuisines: Array.isArray(r.cuisines) ? r.cuisines : (r.cuisine ? [r.cuisine] : ['Indian']),
             deliveryTime: r.delivery_time || '30–40 min',
@@ -190,37 +185,17 @@ export const FoodOrdering = ({ onNavigate, onSelectRestaurant }) => {
               <div className="min-w-0">
                 <button
                   type="button"
-                  onClick={() => setLocationOpen(!locationOpen)}
-                  className="flex flex-wrap items-center gap-1 text-left text-xs font-bold text-white"
+                  onClick={() => setLocationOpen(true)}
+                  className="flex flex-wrap items-center gap-1 text-left text-xs font-bold text-white cursor-pointer"
                 >
                   <span>Deliver to</span>
-                  <span className="text-[#FFD400] truncate max-w-[130px]">{selectedLocation}</span>
+                  <span className="text-[#FFD400] truncate max-w-[140px]">{selectedLocation}</span>
                   <ChevronDown className="h-3.5 w-3.5 text-[#FFD400] shrink-0" />
                 </button>
                 <p className="mt-0.5 text-[10px] font-medium text-gray-300 truncate">
                   {selectedLocation} • <span className="font-semibold text-white">Live Kitchens</span>
                 </p>
               </div>
-
-              {locationOpen && (
-                <div className="absolute left-0 top-12 z-50 w-52 rounded-xl border border-gray-700 bg-[#181E27] py-1.5 shadow-2xl">
-                  {DELIVERY_LOCATIONS.map((loc) => (
-                    <button
-                      key={loc}
-                      type="button"
-                      onClick={() => {
-                        setSelectedLocation(loc);
-                        setLocationOpen(false);
-                      }}
-                      className={`block w-full px-4 py-2 text-left text-xs transition hover:bg-white/10 ${
-                        selectedLocation === loc ? 'font-bold text-[#FFD400]' : 'text-gray-200'
-                      }`}
-                    >
-                      {loc}
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
 
             <span className="shrink-0 rounded-full bg-[#FFD400] px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-[#11151C] shadow-sm">
@@ -357,9 +332,9 @@ export const FoodOrdering = ({ onNavigate, onSelectRestaurant }) => {
                 </span>
               </div>
 
-              <div className="p-3.5 flex items-center justify-between">
-                <div>
-                  <h4 className="font-black text-sm text-gray-900">{rest.name}</h4>
+              <div className="p-3.5 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h4 className="font-black text-sm text-gray-900 truncate">{rest.name}</h4>
                   <div className="flex items-center gap-2 text-xs text-gray-500 mt-0.5">
                     <span className="flex items-center gap-0.5 font-bold text-gray-900">
                       <Star className="w-3.5 h-3.5 fill-yellow-400 text-yellow-400" />
@@ -368,11 +343,17 @@ export const FoodOrdering = ({ onNavigate, onSelectRestaurant }) => {
                     <span>·</span>
                     <span>{rest.deliveryTime}</span>
                     <span>·</span>
-                    <span>{rest.cuisines.join(', ')}</span>
+                    <span className="truncate">{rest.cuisines.join(', ')}</span>
                   </div>
+                  {rest.address && (
+                    <p className="text-[10px] text-gray-400 font-medium truncate mt-0.5 flex items-center gap-1">
+                      <MapPin className="w-2.5 h-2.5 shrink-0 text-[#D97706]" />
+                      {rest.address}
+                    </p>
+                  )}
                 </div>
 
-                <button className="rounded-xl bg-[#FFD400] px-3 py-1.5 text-black font-extrabold text-xs flex items-center gap-1 active:scale-95">
+                <button className="shrink-0 rounded-xl bg-[#FFD400] px-3 py-1.5 text-black font-extrabold text-xs flex items-center gap-1 active:scale-95">
                   <span>View Menu</span>
                   <ChevronRight className="w-3.5 h-3.5 stroke-[2.5]" />
                 </button>
@@ -401,6 +382,11 @@ export const FoodOrdering = ({ onNavigate, onSelectRestaurant }) => {
         </div>
       )}
 
+      <LocationPickerModal
+        isOpen={locationOpen}
+        onClose={() => setLocationOpen(false)}
+        title="Select Delivery Location"
+      />
       <DrawerMenu isOpen={showDrawer} onClose={() => setShowDrawer(false)} onNavigate={onNavigate} />
     </div>
   );

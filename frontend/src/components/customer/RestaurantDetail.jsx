@@ -16,12 +16,14 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
     clearCart,
     setActiveFoodOrder,
     currentUser,
-    selectedLocation
+    selectedLocation,
+    selectedAddress
   } = useApp();
 
   const [activeTab, setActiveTab] = useState('Recommended');
   const [isFavorite, setIsFavorite] = useState(false);
   const [showCartModal, setShowCartModal] = useState(false);
+  const [deliveryAddress, setDeliveryAddress] = useState(() => selectedAddress || selectedLocation || '');
   const [couponCode, setCouponCode] = useState('VRIDE20');
   const [couponApplied, setCouponApplied] = useState(true);
   const [paymentMethod, setPaymentMethod] = useState('upi');
@@ -70,6 +72,10 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
     });
   }, [restaurantId]);
 
+  useEffect(() => {
+    setDeliveryAddress(selectedAddress || selectedLocation || '');
+  }, [selectedAddress, selectedLocation]);
+
   // Bill computations
   const deliveryFee = 40;
   const tax = Math.round(cartSubtotal * 0.05);
@@ -78,7 +84,7 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
 
   const handlePlaceOrder = () => {
     const finalizeOrder = async () => {
-      const deliveryAddress = `Flat 402, Lotus Residency, ${selectedLocation}`;
+      const resolvedAddress = (deliveryAddress || selectedAddress || selectedLocation || '').trim();
       const res = await apiRequest('/food/orders', {
         method: 'POST',
         body: JSON.stringify({
@@ -92,7 +98,7 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
           tax,
           discount,
           total,
-          deliveryAddress,
+          deliveryAddress: resolvedAddress,
           paymentMethod: paymentMethod.toUpperCase()
         })
       });
@@ -106,7 +112,7 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
         tax,
         discount,
         total: Number(o?.total || total),
-        deliveryAddress: o?.delivery_address || deliveryAddress,
+        deliveryAddress: o?.delivery_address || resolvedAddress,
         partnerName: o?.partner_name || 'Ramesh K',
         partnerPhone: o?.partner_phone || '+91 98480 12345',
         partnerRating: 4.8,
@@ -388,10 +394,18 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
               </div>
             </div>
 
-            {/* Delivery Address */}
-            <div className="p-3 bg-gray-50 rounded-xl my-2 text-xs">
-              <span className="text-[10px] text-gray-400 block font-bold uppercase">Deliver To</span>
-              <p className="font-bold text-gray-800">Flat 402, Lotus Residency, {selectedLocation}</p>
+            {/* Delivery Address (Synced & Editable) */}
+            <div className="p-3 bg-gray-50 rounded-xl my-2 text-xs space-y-1">
+              <label className="text-[10px] text-gray-400 block font-bold uppercase">
+                Deliver To (Flat / Street / Landmark)
+              </label>
+              <input
+                type="text"
+                value={deliveryAddress}
+                onChange={(e) => setDeliveryAddress(e.target.value)}
+                placeholder="Enter complete delivery address"
+                className="w-full bg-white px-2.5 py-1.5 rounded-lg border border-gray-200 font-bold text-gray-800 text-xs focus:outline-none focus:border-black"
+              />
             </div>
 
             {/* Payment Method Selector */}

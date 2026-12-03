@@ -534,79 +534,230 @@ export async function openRazorpayCheckout({
   });
 }
 
-// --- Automatic GPS & Reverse Geocoding Helper ---
-export async function detectCurrentGpsWithAddress() {
-  const fallback = {
-    lat: 17.4948,
-    lng: 78.3578,
-    area: 'Miyapur',
-    city: 'Hyderabad',
-    address: 'Miyapur, Hyderabad, Telangana',
-    isFallback: true
-  };
+// --- Distance Calculation Helper (Haversine km) ---
+export function calcDistanceKm(c1, c2) {
+  if (!Array.isArray(c1) || !Array.isArray(c2) || c1.length < 2 || c2.length < 2) return 5.0;
+  const toRad = (v) => (v * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(c2[0] - c1[0]);
+  const dLon = toRad(c2[1] - c1[1]);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(c1[0])) * Math.cos(toRad(c2[0])) * Math.sin(dLon / 2) ** 2;
+  return Math.max(1.0, Number((2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(1)));
+}
 
-  if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    return fallback;
+async function reverseGeocodeCoords(lat, lng) {
+  const token = import.meta.env.VITE_MAPBOX_TOKEN || '';
+  if (token) {
+    try {
+      const mbRes = await fetch(
+        `https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?access_token=${token}&types=neighborhood,locality,place,address&limit=1`
+      );
+      if (mbRes.ok) {
+        const mbData = await mbRes.json();
+        const feat = mbData?.features?.[0];
+        if (feat) {
+          const ctx = Array.isArray(feat.context) ? feat.context : [];
+          const findCtx = (prefix) => ctx.find((c) => c.id?.startsWith(prefix))?.text;
+          const area = findCtx('neighborhood.') || findCtx('locality.') || feat.text || 'Current Area';
+          const city = findCtx('place.') || findCtx('district.') || 'Hyderabad';
+          return {
+            area,
+            city,
+            shortLabel: area && city && area !== city ? `${area}, ${city}` : feat.text || `${city}`,
+            address: feat.place_name || `${area}, ${city}`
+          };
+        }
+      }
+    } catch {
+      // fall through to Nominatim
+    }
   }
-
-  const coords = await new Promise((resolve) => {
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ lat: Number(pos.coords.latitude.toFixed(5)), lng: Number(pos.coords.longitude.toFixed(5)) }),
-      () => resolve(null),
-      { enableHighAccuracy: true, timeout: 7000, maximumAge: 30000 }
-    );
-  });
-
-  if (!coords) return fallback;
 
   try {
     const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.lat}&lon=${coords.lng}&zoom=16&addressdetails=1`
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=16&addressdetails=1`
     );
     if (res.ok) {
       const data = await res.json();
       const addr = data.address || {};
-      const area = addr.suburb || addr.neighbourhood || addr.road || addr.town || addr.village || 'Hyderabad';
+      const area = addr.suburb || addr.neighbourhood || addr.road || addr.town || addr.village || addr.city_district || '';
       const city = addr.city || addr.state_district || addr.state || 'Hyderabad';
-      const display = data.display_name || `${area}, ${city}`;
+      const shortLabel = area ? `${area}, ${city}` : city;
       return {
-        lat: coords.lat,
-        lng: coords.lng,
-        area,
+        area: area || city,
         city,
-        address: display,
-        isFallback: false
+        shortLabel,
+        address: data.display_name || shortLabel
       };
     }
   } catch {
     // ignore reverse geocode network failure
   }
+  return null;
+}
+
+async function detectIpApproxLocation() {
+  try {
+    const res = await fetch('https://ipwho.is/', { signal: AbortSignal.timeout?.(4000) });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.success && Number.isFinite(Number(data.latitude)) && Number.isFinite(Number(data.longitude))) {
+        const lat = Number(Number(data.latitude).toFixed(5));
+        const lng = Number(Number(data.longitude).toFixed(5));
+        const city = data.city || data.region || 'Hyderabad';
+        const region = data.region || '';
+        const shortLabel = region && region !== city ? `${city}, ${region}` : city;
+        return {
+          lat,
+          lng,
+          area: city,
+          city,
+          shortLabel,
+          address: [city, region, data.country].filter(Boolean).join(', '),
+          source: 'ip',
+          isFallback: false
+        };
+      }
+    }
+  } catch {
+    // ignore IP geo failure
+  }
+  return null;
+}
+
+// --- Automatic GPS, IP Fallback & Reverse Geocoding Helper ---
+export async function detectCurrentGpsWithAddress() {
+  const isInsecureOrigin =
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'http:' &&
+    !['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+  let geoError = '';
+  let coords = null;
+
+  if (typeof navigator !== 'undefined' && navigator.geolocation && !isInsecureOrigin) {
+    coords = await new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) =>
+          resolve({
+            lat: Number(pos.coords.latitude.toFixed(5)),
+            lng: Number(pos.coords.longitude.toFixed(5))
+          }),
+        (err) => {
+          geoError =
+            err?.code === 1
+              ? 'Location permission denied. Search or choose your area below.'
+              : 'Unable to fetch exact GPS signal right now.';
+          resolve(null);
+        },
+        { enableHighAccuracy: true, timeout: 7000, maximumAge: 30000 }
+      );
+    });
+  } else if (isInsecureOrigin) {
+    geoError = 'Browser disables exact GPS on HTTP sites; estimated by network or search below.';
+  }
+
+  if (coords) {
+    const geo = await reverseGeocodeCoords(coords.lat, coords.lng);
+    if (geo) {
+      return {
+        lat: coords.lat,
+        lng: coords.lng,
+        ...geo,
+        source: 'gps',
+        isFallback: false
+      };
+    }
+    return {
+      lat: coords.lat,
+      lng: coords.lng,
+      area: 'Current GPS',
+      city: 'Current Location',
+      shortLabel: `GPS (${coords.lat.toFixed(3)}, ${coords.lng.toFixed(3)})`,
+      address: `GPS (${coords.lat}, ${coords.lng})`,
+      source: 'gps',
+      isFallback: false
+    };
+  }
+
+  // Fallback to real client IP location when browser blocks GPS on HTTP or permission is unavailable
+  const ipLoc = await detectIpApproxLocation();
+  if (ipLoc) {
+    return {
+      ...ipLoc,
+      notice: geoError || undefined
+    };
+  }
 
   return {
-    lat: coords.lat,
-    lng: coords.lng,
-    area: 'Current Location',
+    lat: 17.4483,
+    lng: 78.3915,
+    area: 'Hyderabad',
     city: 'Hyderabad',
-    address: `GPS (${coords.lat}, ${coords.lng})`,
-    isFallback: false
+    shortLabel: 'Hyderabad, Telangana',
+    address: 'Hyderabad, Telangana',
+    source: 'fallback',
+    isFallback: true,
+    notice: geoError || 'Could not detect location automatically. Please search your area.'
   };
 }
 
-// --- Mapbox Place Search Autocomplete ---
-export async function searchMapboxPlaces(queryText) {
+// --- Mapbox Place Search Autocomplete (with Nominatim fallback) ---
+export async function searchMapboxPlaces(queryText, proximityCoords = [17.4483, 78.3915]) {
+  const clean = (queryText || '').trim();
+  if (clean.length < 2) return [];
   const token = import.meta.env.VITE_MAPBOX_TOKEN || '';
-  if (!token || !queryText || queryText.trim().length < 2) return [];
+  const prox =
+    Array.isArray(proximityCoords) && proximityCoords.length >= 2
+      ? `${proximityCoords[1]},${proximityCoords[0]}`
+      : '78.3915,17.4483';
+
+  if (token) {
+    try {
+      const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(clean)}.json?access_token=${token}&country=in&proximity=${prox}&types=poi,address,neighborhood,locality,place&limit=6`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        const features = data.features || [];
+        if (features.length > 0) {
+          return features.map((f) => {
+            const ctx = Array.isArray(f.context) ? f.context : [];
+            const city = ctx.find((c) => c.id?.startsWith('place.'))?.text || '';
+            const shortLabel = city && f.text && city !== f.text ? `${f.text}, ${city}` : (f.text || f.place_name);
+            return {
+              id: f.id,
+              title: f.text || f.place_name,
+              shortLabel,
+              address: f.place_name,
+              coords: [f.center[1], f.center[0]] // [lat, lng]
+            };
+          });
+        }
+      }
+    } catch {
+      // fall through to Nominatim
+    }
+  }
+
   try {
-    const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(queryText.trim())}.json?access_token=${token}&country=in&proximity=78.38,17.44&limit=5`;
-    const res = await fetch(url);
+    const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(clean + ', India')}&limit=5`;
+    const res = await fetch(nomUrl);
     if (!res.ok) return [];
-    const data = await res.json();
-    return (data.features || []).map((f) => ({
-      id: f.id,
-      title: f.text || f.place_name,
-      address: f.place_name,
-      coords: [f.center[1], f.center[0]] // [lat, lng]
-    }));
+    const items = await res.json();
+    return (items || []).map((item, idx) => {
+      const parts = String(item.display_name || '').split(',').map((s) => s.trim());
+      const title = parts[0] || clean;
+      const shortLabel = parts.slice(0, 2).join(', ') || title;
+      return {
+        id: `nom_${item.place_id || idx}`,
+        title,
+        shortLabel,
+        address: item.display_name,
+        coords: [Number(item.lat), Number(item.lon)]
+      };
+    });
   } catch {
     return [];
   }

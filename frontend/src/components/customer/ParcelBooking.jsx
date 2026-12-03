@@ -4,17 +4,40 @@ import {
   ShieldCheck, Phone, MapPin, ArrowRight, Menu, Bell, Navigation
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { apiRequest, detectCurrentGpsWithAddress, openRazorpayCheckout } from '../../services/api';
+import {
+  apiRequest,
+  calcDistanceKm,
+  detectCurrentGpsWithAddress,
+  openRazorpayCheckout,
+  searchMapboxPlaces
+} from '../../services/api';
 import { getSocket } from '../../services/socket';
 import DrawerMenu from '../common/DrawerMenu';
+import MapComponent from '../common/MapComponent';
 
 export const ParcelBooking = ({ onNavigate, onBack }) => {
-  const { currentUser, activeParcel, setActiveParcel } = useApp();
+  const {
+    currentUser,
+    activeParcel,
+    setActiveParcel,
+    selectedLocation,
+    selectedAddress,
+    selectedCoords,
+    updateLocation
+  } = useApp();
   const [showDrawer, setShowDrawer] = useState(false);
   const [detectingGps, setDetectingGps] = useState(false);
+  const [gpsNotice, setGpsNotice] = useState('');
+  const [formError, setFormError] = useState('');
+  const [pickupManuallyEdited, setPickupManuallyEdited] = useState(false);
 
-  const [pickup, setPickup] = useState('Miyapur, Hyderabad');
-  const [delivery, setDelivery] = useState('Gachibowli, Hyderabad');
+  const [pickup, setPickup] = useState(() => selectedAddress || (selectedLocation !== 'Select Location' ? selectedLocation : ''));
+  const [delivery, setDelivery] = useState('');
+  const [pickupCoords, setPickupCoords] = useState(() => selectedCoords || [17.4483, 78.3915]);
+  const [deliveryCoords, setDeliveryCoords] = useState([17.4401, 78.3489]);
+  const [pickupSuggestions, setPickupSuggestions] = useState([]);
+  const [deliverySuggestions, setDeliverySuggestions] = useState([]);
+  const [showMapPicker, setShowMapPicker] = useState(false);
   const [parcelSize, setParcelSize] = useState('small'); // 'small' | 'medium' | 'large'
   const [itemType, setItemType] = useState('Documents');
   const [senderPhone, setSenderPhone] = useState('+91 98765 43210');
@@ -25,6 +48,18 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
   const [pickupOtp, setPickupOtp] = useState('6192');
   const [deliveryOtp, setDeliveryOtp] = useState('4018');
   const [estimatedFare, setEstimatedFare] = useState(null);
+
+  useEffect(() => {
+    if (!pickupManuallyEdited) {
+      const nextPickup = selectedAddress || (selectedLocation !== 'Select Location' ? selectedLocation : '');
+      if (nextPickup) setPickup(nextPickup);
+      if (Array.isArray(selectedCoords) && selectedCoords.length >= 2) {
+        setPickupCoords(selectedCoords);
+      }
+    }
+  }, [selectedLocation, selectedAddress, selectedCoords, pickupManuallyEdited]);
+
+  const distanceKm = delivery.trim() ? calcDistanceKm(pickupCoords, deliveryCoords) : 6.0;
 
   const fareMap = {
     small: 85,
@@ -58,20 +93,68 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
   useEffect(() => {
     apiRequest('/parcels/estimate', {
       method: 'POST',
-      body: JSON.stringify({ size: parcelSize, distanceKm: 6 })
+      body: JSON.stringify({ size: parcelSize, distanceKm })
     }).then((res) => {
       if (res?.success && res.fare) setEstimatedFare(res.fare);
     });
-  }, [parcelSize]);
+  }, [parcelSize, distanceKm]);
 
   const handleUseLiveGps = async () => {
     setDetectingGps(true);
+    setGpsNotice('');
     const gps = await detectCurrentGpsWithAddress();
     setDetectingGps(false);
-    setPickup(gps.address);
+    if (gps.isFallback) {
+      setGpsNotice(gps.notice || 'Exact GPS blocked on HTTP. Search your pickup area below.');
+      return;
+    }
+    const label = gps.shortLabel || (gps.area && gps.city ? `${gps.area}, ${gps.city}` : gps.city);
+    setPickupManuallyEdited(true);
+    setPickup(gps.address || label);
+    if (gps.lat && gps.lng) {
+      setPickupCoords([gps.lat, gps.lng]);
+      updateLocation({ label, address: gps.address || label, coords: [gps.lat, gps.lng], manual: true });
+    }
+    if (gps.source === 'ip' && gps.notice) {
+      setGpsNotice(`Approximate location (${label}). Refine street below if needed.`);
+    }
+    setPickupSuggestions([]);
+  };
+
+  const handlePickupChange = async (val) => {
+    setPickupManuallyEdited(true);
+    setPickup(val);
+    setGpsNotice('');
+    setFormError('');
+    if (val.trim().length >= 2) {
+      const results = await searchMapboxPlaces(val, pickupCoords);
+      setPickupSuggestions(results);
+    } else {
+      setPickupSuggestions([]);
+    }
+  };
+
+  const handleDeliveryChange = async (val) => {
+    setDelivery(val);
+    setFormError('');
+    if (val.trim().length >= 2) {
+      const results = await searchMapboxPlaces(val, pickupCoords);
+      setDeliverySuggestions(results);
+    } else {
+      setDeliverySuggestions([]);
+    }
   };
 
   const handleContinue = () => {
+    if (!pickup.trim()) {
+      setFormError('Please enter or select a pickup location.');
+      return;
+    }
+    if (!delivery.trim()) {
+      setFormError('Please enter or pick a delivery destination.');
+      return;
+    }
+    setFormError('');
     const finalFare = estimatedFare || fareMap[parcelSize];
     openRazorpayCheckout({
       amount: finalFare,
@@ -92,7 +175,7 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
             dropAddress: delivery,
             packageSize: parcelSize,
             packageType: itemType,
-            distanceKm: 6,
+            distanceKm,
             paymentMethod: 'UPI'
           })
         });
@@ -199,44 +282,127 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
         <div className="px-5 pt-4 space-y-4">
           {/* Top banner removed per user instruction image copy 7.png */}
 
-          {/* Locations Card matching reference screenshot */}
+          {/* Locations Card with Live Search & Map Picking */}
           <div className="bg-[#f9fafb] p-3.5 rounded-2xl border border-gray-200 space-y-3">
             {/* Pickup */}
             <div className="flex items-center gap-2.5 pb-2.5 border-b border-gray-200">
-              <span className="w-2.5 h-2.5 rounded-full bg-green-500 ring-2 ring-green-200"></span>
-              <div className="flex-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-green-500 ring-2 ring-green-200 shrink-0"></span>
+              <div className="flex-1 min-w-0">
                 <label className="text-[10px] text-gray-400 block font-semibold uppercase">Pickup Location</label>
                 <input
                   type="text"
                   value={pickup}
-                  onChange={(e) => setPickup(e.target.value)}
-                  className="w-full text-xs font-bold text-gray-900 bg-transparent focus:outline-none"
+                  onChange={(e) => handlePickupChange(e.target.value)}
+                  placeholder="Search pickup location"
+                  className="w-full text-xs font-bold text-gray-900 bg-transparent focus:outline-none placeholder:text-gray-400"
                 />
               </div>
               <button
                 type="button"
                 onClick={handleUseLiveGps}
-                className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[10px] font-black flex items-center gap-1 hover:bg-emerald-100 shrink-0"
+                className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[10px] font-black flex items-center gap-1 hover:bg-emerald-100 shrink-0 cursor-pointer"
               >
                 <Navigation className="w-3 h-3" />
                 <span>{detectingGps ? '...' : 'GPS'}</span>
               </button>
             </div>
 
+            {pickupSuggestions.length > 0 && (
+              <div className="bg-white border border-gray-200 rounded-xl shadow-lg divide-y divide-gray-100 max-h-40 overflow-y-auto z-30">
+                {pickupSuggestions.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setPickupManuallyEdited(true);
+                      setPickup(s.address);
+                      setPickupCoords(s.coords);
+                      updateLocation({ label: s.shortLabel || s.title, address: s.address, coords: s.coords, manual: true });
+                      setPickupSuggestions([]);
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs hover:bg-yellow-50 cursor-pointer"
+                  >
+                    <p className="font-bold text-gray-900 truncate">{s.title}</p>
+                    <p className="text-[10px] text-gray-500 truncate">{s.address}</p>
+                  </button>
+                ))}
+              </div>
+            )}
+
             {/* Delivery Location */}
             <div className="flex items-center gap-2.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-red-200"></span>
-              <div className="flex-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-red-200 shrink-0"></span>
+              <div className="flex-1 min-w-0">
                 <label className="text-[10px] text-gray-400 block font-semibold uppercase">Delivery Location</label>
                 <input
                   type="text"
                   value={delivery}
-                  onChange={(e) => setDelivery(e.target.value)}
-                  className="w-full text-xs font-bold text-gray-900 bg-transparent focus:outline-none"
+                  onChange={(e) => handleDeliveryChange(e.target.value)}
+                  placeholder="Search delivery address or landmark..."
+                  className="w-full text-xs font-bold text-gray-900 bg-transparent focus:outline-none placeholder:text-gray-400"
                 />
               </div>
+              <button
+                type="button"
+                onClick={() => setShowMapPicker((v) => !v)}
+                className="px-2 py-1 rounded-lg bg-yellow-100 text-amber-900 text-[10px] font-black flex items-center gap-1 hover:bg-yellow-200 shrink-0 cursor-pointer"
+              >
+                <MapPin className="w-3 h-3" />
+                <span>{showMapPicker ? 'Hide' : 'Map'}</span>
+              </button>
             </div>
+
+            {deliverySuggestions.length > 0 && (
+              <div className="bg-white border border-gray-200 rounded-xl shadow-lg divide-y divide-gray-100 max-h-40 overflow-y-auto z-30">
+                {deliverySuggestions.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setDelivery(s.address);
+                      setDeliveryCoords(s.coords);
+                      setDeliverySuggestions([]);
+                      setFormError('');
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs hover:bg-yellow-50 cursor-pointer"
+                  >
+                    <p className="font-bold text-gray-900 truncate">{s.title}</p>
+                    <p className="text-[10px] text-gray-500 truncate">{s.address}</p>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
+
+          {gpsNotice && (
+            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold">
+              {gpsNotice}
+            </div>
+          )}
+
+          {formError && (
+            <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
+              {formError}
+            </div>
+          )}
+
+          {(showMapPicker || delivery.trim()) && (
+            <MapComponent
+              pickupCoords={pickupCoords}
+              dropCoords={deliveryCoords}
+              pickupName={pickup || 'Pickup'}
+              dropName={delivery || 'Tap map to set Delivery'}
+              vehicleType="bike"
+              animated={false}
+              interactive={true}
+              height="160px"
+              onSelectLocation={(placeName, coords) => {
+                setDelivery(placeName);
+                if (coords) setDeliveryCoords(coords);
+                setFormError('');
+              }}
+            />
+          )}
 
           {/* Parcel Details Section matching reference screenshot */}
           <div className="space-y-3">
@@ -333,8 +499,10 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
 
           {/* Fare Summary */}
           <div className="p-3 bg-gray-50 rounded-xl flex items-center justify-between text-xs">
-            <span className="font-semibold text-gray-600">Calculated Delivery Fare</span>
-            <span className="font-black text-gray-900 text-sm">₹{fareMap[parcelSize]}</span>
+            <span className="font-semibold text-gray-600">
+              Delivery Fare ({distanceKm} km)
+            </span>
+            <span className="font-black text-gray-900 text-sm">₹{estimatedFare || fareMap[parcelSize]}</span>
           </div>
 
           {/* Continue Button matching reference screenshot */}

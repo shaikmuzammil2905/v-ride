@@ -1,33 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import {
   Menu, Bell, ChevronDown, MapPin, ChevronRight,
-  ArrowRight, ShieldCheck, Star, RotateCcw, Zap, Navigation
+  ArrowRight, ShieldCheck, Star, RotateCcw, Zap
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { apiRequest, detectCurrentGpsWithAddress } from '../../services/api';
+import { apiRequest } from '../../services/api';
 import DrawerMenu from '../common/DrawerMenu';
+import LocationPickerModal from '../common/LocationPickerModal';
 
 export const CustomerHome = ({ onNavigate }) => {
-  const { currentUser, selectedLocation, setSelectedLocation, activeFoodOrder, notifications } = useApp();
+  const { currentUser, selectedLocation, activeFoodOrder, notifications } = useApp();
   const [showLocationModal, setShowLocationModal] = useState(false);
-  const [detectingGps, setDetectingGps] = useState(false);
   const [popularRestaurants, setPopularRestaurants] = useState([]);
   const [recentRide, setRecentRide] = useState(null);
 
-  const handleUseCurrentGps = async () => {
-    setDetectingGps(true);
-    const gps = await detectCurrentGpsWithAddress();
-    setDetectingGps(false);
-    setSelectedLocation(`${gps.area}, ${gps.city}`);
-    setShowLocationModal(false);
-  };
-
   useEffect(() => {
-    detectCurrentGpsWithAddress().then((gps) => {
-      if (!gps.isFallback && gps.area) {
-        setSelectedLocation(`${gps.area}, ${gps.city}`);
-      }
-    });
     apiRequest('/food/restaurants').then((res) => {
       if (res?.success && Array.isArray(res.restaurants)) {
         setPopularRestaurants(res.restaurants.slice(0, 3));
@@ -43,16 +30,6 @@ export const CustomerHome = ({ onNavigate }) => {
   }, [currentUser?.id]);
   const [showDrawer, setShowDrawer] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
-
-  const hyderabadLocations = [
-    'Miyapur, Hyderabad',
-    'Kukatpally, Hyderabad',
-    'Madhapur, Hyderabad',
-    'Gachibowli, Hyderabad',
-    'Hitec City, Hyderabad',
-    'Jubilee Hills, Hyderabad',
-    'Banjara Hills, Hyderabad'
-  ];
 
   const userName = currentUser?.name || 'Sri Latha';
 
@@ -407,42 +384,11 @@ export const CustomerHome = ({ onNavigate }) => {
       </div>
 
       {/* LOCATION PICKER MODAL */}
-      {showLocationModal && (
-        <div className="fixed inset-0 z-[1100] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fadeIn">
-          <div className="bg-white w-full max-w-sm rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl animate-slideUp">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <h3 className="font-bold text-base text-gray-900">Select Location</h3>
-              <button onClick={() => setShowLocationModal(false)} className="w-7 h-7 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 font-bold text-xs">✕</button>
-            </div>
-            <div className="mt-3 space-y-1.5 max-h-64 overflow-y-auto">
-              <button
-                type="button"
-                onClick={handleUseCurrentGps}
-                disabled={detectingGps}
-                className="w-full text-left px-3 py-2.5 rounded-xl text-xs font-black bg-[#FFF9DB] border border-[#FFD400] text-black flex items-center justify-between transition"
-              >
-                <span className="flex items-center gap-2">
-                  <MapPin className="w-3.5 h-3.5 text-red-500" />
-                  {detectingGps ? 'Detecting live GPS...' : 'Use Current Live GPS Location'}
-                </span>
-                <span className="text-[10px] font-black uppercase text-amber-800">Auto</span>
-              </button>
-              {hyderabadLocations.map((loc) => (
-                <button
-                  key={loc}
-                  onClick={() => { setSelectedLocation(loc); setShowLocationModal(false); }}
-                  className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between transition ${
-                    selectedLocation === loc ? 'bg-yellow-50 text-black border border-yellow-300' : 'hover:bg-gray-50 text-gray-700'
-                  }`}
-                >
-                  <span className="flex items-center gap-2"><Navigation className="w-3.5 h-3.5 text-gray-400" />{loc}</span>
-                  {selectedLocation === loc && <span className="text-xs text-yellow-600 font-bold">✓</span>}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+      <LocationPickerModal
+        isOpen={showLocationModal}
+        onClose={() => setShowLocationModal(false)}
+        title="Select Your Location"
+      />
 
       {/* NOTIFICATIONS MODAL */}
       {showNotifications && (

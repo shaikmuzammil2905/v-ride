@@ -1,18 +1,42 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ArrowLeft, Check, FileText, Box, MoreHorizontal,
-  CheckCircle2, ArrowRight
+  CheckCircle2, ArrowRight, Navigation
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { detectCurrentGpsWithAddress, searchMapboxPlaces } from '../../services/api';
 
 export const PickDropBooking = ({ onNavigate, onBack }) => {
-  const { setActivePickDrop } = useApp();
+  const { setActivePickDrop, selectedLocation, selectedAddress, selectedCoords, updateLocation } = useApp();
 
-  const [pickup, setPickup] = useState('Jubilee Hills, Hyderabad');
-  const [drop, setDrop] = useState('Banjara Hills, Hyderabad');
+  const [pickup, setPickup] = useState(() => selectedAddress || (selectedLocation !== 'Select Location' ? selectedLocation : ''));
+  const [drop, setDrop] = useState('');
+  const [pickupSuggestions, setPickupSuggestions] = useState([]);
+  const [dropSuggestions, setDropSuggestions] = useState([]);
+  const [detectingGps, setDetectingGps] = useState(false);
+  const [pickupManuallyEdited, setPickupManuallyEdited] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('documents'); // 'documents' | 'item' | 'other'
   const [notes, setNotes] = useState('Handle with care');
   const [isConfirmed, setIsConfirmed] = useState(false);
+
+  useEffect(() => {
+    if (!pickupManuallyEdited) {
+      const next = selectedAddress || (selectedLocation !== 'Select Location' ? selectedLocation : '');
+      if (next) setPickup(next);
+    }
+  }, [selectedLocation, selectedAddress, pickupManuallyEdited]);
+
+  const handleUseGps = async () => {
+    setDetectingGps(true);
+    const gps = await detectCurrentGpsWithAddress();
+    setDetectingGps(false);
+    if (!gps.isFallback) {
+      const label = gps.shortLabel || gps.city;
+      setPickupManuallyEdited(true);
+      setPickup(gps.address || label);
+      updateLocation({ label, address: gps.address || label, coords: [gps.lat, gps.lng], manual: true });
+    }
+  };
 
   const handleConfirm = () => {
     const order = {
@@ -82,31 +106,88 @@ export const PickDropBooking = ({ onNavigate, onBack }) => {
           <div className="bg-[#f9fafb] p-3.5 rounded-2xl border border-gray-200 space-y-3">
             {/* Pickup */}
             <div className="flex items-center gap-2.5 pb-2.5 border-b border-gray-200">
-              <span className="w-2.5 h-2.5 rounded-full bg-green-500 ring-2 ring-green-200"></span>
-              <div className="flex-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-green-500 ring-2 ring-green-200 shrink-0"></span>
+              <div className="flex-1 min-w-0">
                 <label className="text-[10px] text-gray-400 block font-semibold uppercase">Pickup Location</label>
                 <input
                   type="text"
                   value={pickup}
-                  onChange={(e) => setPickup(e.target.value)}
-                  className="w-full text-xs font-bold text-gray-900 bg-transparent focus:outline-none"
+                  onChange={async (e) => {
+                    const val = e.target.value;
+                    setPickupManuallyEdited(true);
+                    setPickup(val);
+                    setPickupSuggestions(val.trim().length >= 2 ? await searchMapboxPlaces(val, selectedCoords) : []);
+                  }}
+                  placeholder="Search pickup location"
+                  className="w-full text-xs font-bold text-gray-900 bg-transparent focus:outline-none placeholder:text-gray-400"
                 />
               </div>
+              <button
+                type="button"
+                onClick={handleUseGps}
+                className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[10px] font-black flex items-center gap-1 hover:bg-emerald-100 shrink-0"
+              >
+                <Navigation className="w-3 h-3" />
+                <span>{detectingGps ? '...' : 'GPS'}</span>
+              </button>
             </div>
+            {pickupSuggestions.length > 0 && (
+              <div className="bg-white border border-gray-200 rounded-xl shadow-md divide-y divide-gray-100 max-h-36 overflow-y-auto">
+                {pickupSuggestions.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setPickupManuallyEdited(true);
+                      setPickup(s.address);
+                      updateLocation({ label: s.shortLabel || s.title, address: s.address, coords: s.coords, manual: true });
+                      setPickupSuggestions([]);
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs hover:bg-yellow-50"
+                  >
+                    <p className="font-bold text-gray-900 truncate">{s.title}</p>
+                    <p className="text-[10px] text-gray-500 truncate">{s.address}</p>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Drop */}
             <div className="flex items-center gap-2.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-red-200"></span>
-              <div className="flex-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-red-200 shrink-0"></span>
+              <div className="flex-1 min-w-0">
                 <label className="text-[10px] text-gray-400 block font-semibold uppercase">Drop Location</label>
                 <input
                   type="text"
                   value={drop}
-                  onChange={(e) => setDrop(e.target.value)}
-                  className="w-full text-xs font-bold text-gray-900 bg-transparent focus:outline-none"
+                  onChange={async (e) => {
+                    const val = e.target.value;
+                    setDrop(val);
+                    setDropSuggestions(val.trim().length >= 2 ? await searchMapboxPlaces(val, selectedCoords) : []);
+                  }}
+                  placeholder="Search drop location"
+                  className="w-full text-xs font-bold text-gray-900 bg-transparent focus:outline-none placeholder:text-gray-400"
                 />
               </div>
             </div>
+            {dropSuggestions.length > 0 && (
+              <div className="bg-white border border-gray-200 rounded-xl shadow-md divide-y divide-gray-100 max-h-36 overflow-y-auto">
+                {dropSuggestions.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setDrop(s.address);
+                      setDropSuggestions([]);
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs hover:bg-yellow-50"
+                  >
+                    <p className="font-bold text-gray-900 truncate">{s.title}</p>
+                    <p className="text-[10px] text-gray-500 truncate">{s.address}</p>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* What are you sending? matching screenshot */}

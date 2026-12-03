@@ -6,19 +6,21 @@ import {
 } from 'lucide-react';
 import MapComponent from '../common/MapComponent';
 import { useApp } from '../../context/AppContext';
-import { apiRequest, detectCurrentGpsWithAddress, openRazorpayCheckout, searchMapboxPlaces } from '../../services/api';
+import { apiRequest, calcDistanceKm, detectCurrentGpsWithAddress, openRazorpayCheckout, searchMapboxPlaces } from '../../services/api';
 import { getSocket } from '../../services/socket';
 
 export const RideBooking = ({ onNavigate, onBack }) => {
-  const { currentUser, activeRide, setActiveRide } = useApp();
+  const { currentUser, activeRide, setActiveRide, selectedLocation, selectedAddress, selectedCoords, updateLocation } = useApp();
   const [detectingGps, setDetectingGps] = useState(false);
+  const [gpsNotice, setGpsNotice] = useState('');
+  const [pickupManuallyEdited, setPickupManuallyEdited] = useState(false);
   const [paymentMode, setPaymentMode] = useState('razorpay'); // 'razorpay' | 'cash'
 
-  // Booking states
-  const [pickup, setPickup] = useState('Miyapur, Hyderabad');
+  // Booking states initialized dynamically from global AppContext location
+  const [pickup, setPickup] = useState(() => selectedAddress || (selectedLocation !== 'Select Location' ? selectedLocation : ''));
   const [drop, setDrop] = useState('');
-  const [pickupCoords, setPickupCoords] = useState([17.4948, 78.3578]);
-  const [dropCoords, setDropCoords] = useState([17.4842, 78.3986]);
+  const [pickupCoords, setPickupCoords] = useState(() => selectedCoords || [17.4483, 78.3915]);
+  const [dropCoords, setDropCoords] = useState([17.4435, 78.3772]);
   const [pickupSuggestions, setPickupSuggestions] = useState([]);
   const [dropSuggestions, setDropSuggestions] = useState([]);
   const [formError, setFormError] = useState('');
@@ -27,14 +29,16 @@ export const RideBooking = ({ onNavigate, onBack }) => {
   const [rideOtp, setRideOtp] = useState('7391');
   const [liveFareMap, setLiveFareMap] = useState({});
 
-  const calcDistanceKm = (c1, c2) => {
-    const toRad = (v) => (v * Math.PI) / 180;
-    const R = 6371;
-    const dLat = toRad(c2[0] - c1[0]);
-    const dLon = toRad(c2[1] - c1[1]);
-    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(c1[0])) * Math.cos(toRad(c2[0])) * Math.sin(dLon / 2) ** 2;
-    return Math.max(1.2, Number((2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(1)));
-  };
+  useEffect(() => {
+    if (!pickupManuallyEdited) {
+      const nextPickup = selectedAddress || (selectedLocation !== 'Select Location' ? selectedLocation : '');
+      if (nextPickup) setPickup(nextPickup);
+      if (Array.isArray(selectedCoords) && selectedCoords.length >= 2) {
+        setPickupCoords(selectedCoords);
+      }
+    }
+  }, [selectedLocation, selectedAddress, selectedCoords, pickupManuallyEdited]);
+
   const distanceKm = calcDistanceKm(pickupCoords, dropCoords);
 
   useEffect(() => {
@@ -114,17 +118,32 @@ export const RideBooking = ({ onNavigate, onBack }) => {
 
   const handleUseLiveGps = async () => {
     setDetectingGps(true);
+    setGpsNotice('');
     const gps = await detectCurrentGpsWithAddress();
     setDetectingGps(false);
-    setPickup(gps.address);
-    if (gps.lat && gps.lng) setPickupCoords([gps.lat, gps.lng]);
+    if (gps.isFallback) {
+      setGpsNotice(gps.notice || 'Exact GPS blocked on HTTP. Please type your pickup area below.');
+      return;
+    }
+    const label = gps.shortLabel || (gps.area && gps.city ? `${gps.area}, ${gps.city}` : gps.city);
+    setPickupManuallyEdited(true);
+    setPickup(gps.address || label);
+    if (gps.lat && gps.lng) {
+      setPickupCoords([gps.lat, gps.lng]);
+      updateLocation({ label, address: gps.address || label, coords: [gps.lat, gps.lng], manual: true });
+    }
+    if (gps.source === 'ip' && gps.notice) {
+      setGpsNotice(`Approximate location (${label}). Refine pickup street below if needed.`);
+    }
     setPickupSuggestions([]);
   };
 
   const handlePickupChange = async (val) => {
+    setPickupManuallyEdited(true);
     setPickup(val);
-    if (val.trim().length >= 3) {
-      const results = await searchMapboxPlaces(val);
+    setGpsNotice('');
+    if (val.trim().length >= 2) {
+      const results = await searchMapboxPlaces(val, pickupCoords);
       setPickupSuggestions(results);
     } else {
       setPickupSuggestions([]);
@@ -134,8 +153,8 @@ export const RideBooking = ({ onNavigate, onBack }) => {
   const handleDropChange = async (val) => {
     setDrop(val);
     setFormError('');
-    if (val.trim().length >= 3) {
-      const results = await searchMapboxPlaces(val);
+    if (val.trim().length >= 2) {
+      const results = await searchMapboxPlaces(val, pickupCoords);
       setDropSuggestions(results);
     } else {
       setDropSuggestions([]);
@@ -386,8 +405,10 @@ export const RideBooking = ({ onNavigate, onBack }) => {
                     key={s.id}
                     type="button"
                     onClick={() => {
+                      setPickupManuallyEdited(true);
                       setPickup(s.address);
                       setPickupCoords(s.coords);
+                      updateLocation({ label: s.shortLabel || s.title, address: s.address, coords: s.coords, manual: true });
                       setPickupSuggestions([]);
                     }}
                     className="w-full text-left px-3 py-2 text-xs hover:bg-yellow-50"
@@ -446,6 +467,12 @@ export const RideBooking = ({ onNavigate, onBack }) => {
               <ArrowUpDown className="w-3.5 h-3.5" />
             </button>
           </div>
+
+          {gpsNotice && (
+            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold">
+              {gpsNotice}
+            </div>
+          )}
 
           {formError && (
             <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
