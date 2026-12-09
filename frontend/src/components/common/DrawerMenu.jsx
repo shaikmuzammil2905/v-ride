@@ -1,19 +1,34 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   X, Bike, Package, Utensils, ShieldCheck,
   HelpCircle, LogOut, ChevronRight, Tag,
-  CreditCard, MapPin, ExternalLink, Info
+  CreditCard, MapPin, ExternalLink, Info, Clock
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiRequest } from '../../services/api';
+import { formatActiveRegionLabel } from '../../utils/boundaryHelper';
 
 export const DrawerMenu = ({ isOpen, onClose, onNavigate }) => {
   const navigate = useNavigate();
-  const { currentUser, logoutSession } = useApp();
+  const { currentUser, logoutSession, activeBoundary } = useApp();
+  const regionLabel = formatActiveRegionLabel(activeBoundary);
   const [showAddressModal, setShowAddressModal] = useState(false);
-  const [showPaymentsModal, setShowPaymentsModal] = useState(false);
   const [showCouponsModal, setShowCouponsModal] = useState(false);
   const [showAboutModal, setShowAboutModal] = useState(false);
+  const [coupons, setCoupons] = useState([]);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    apiRequest('/cms/coupons').then((res) => {
+      if (res?.success && Array.isArray(res.coupons)) {
+        setCoupons(res.coupons);
+      }
+    });
+  }, [isOpen]);
+
+  const savedAddresses = Array.isArray(currentUser?.savedAddresses) ? currentUser.savedAddresses : [];
 
   if (!isOpen) return null;
 
@@ -98,7 +113,7 @@ export const DrawerMenu = ({ isOpen, onClose, onNavigate }) => {
                 >
                   <div className="flex items-center gap-3">
                     <Bike className="w-4 h-4 text-yellow-600 stroke-[2.2]" />
-                    <span>My Rides</span>
+                    <span>Book a Ride</span>
                   </div>
                   <ChevronRight className="w-4 h-4 text-gray-400" />
                 </button>
@@ -109,7 +124,7 @@ export const DrawerMenu = ({ isOpen, onClose, onNavigate }) => {
                 >
                   <div className="flex items-center gap-3">
                     <Utensils className="w-4 h-4 text-red-500 stroke-[2.2]" />
-                    <span>Food Orders</span>
+                    <span>Order Food</span>
                   </div>
                   <ChevronRight className="w-4 h-4 text-gray-400" />
                 </button>
@@ -136,6 +151,16 @@ export const DrawerMenu = ({ isOpen, onClose, onNavigate }) => {
 
               <div className="space-y-0.5">
                 <button
+                  onClick={() => { onClose(); onNavigate('orders'); }}
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-yellow-50 hover:text-black transition"
+                >
+                  <div className="flex items-center gap-3">
+                    <Clock className="w-4 h-4 text-amber-600 stroke-[2.2]" />
+                    <span>My Rides &amp; Orders History</span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-gray-400" />
+                </button>
+                <button
                   onClick={() => setShowAddressModal(true)}
                   className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-yellow-50 hover:text-black transition"
                 >
@@ -143,7 +168,7 @@ export const DrawerMenu = ({ isOpen, onClose, onNavigate }) => {
                     <MapPin className="w-4 h-4 text-blue-600 stroke-[2.2]" />
                     <span>Saved Addresses</span>
                   </div>
-                  <span className="text-[10px] text-gray-400 font-bold">3 Saved</span>
+                  <span className="text-[10px] text-gray-400 font-bold">{savedAddresses.length} Saved</span>
                 </button>
 
                 <button
@@ -166,7 +191,7 @@ export const DrawerMenu = ({ isOpen, onClose, onNavigate }) => {
                     <span>Offers & Promo Codes</span>
                   </div>
                   <span className="text-[9px] font-black bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full">
-                    3 Active
+                    {coupons.length} Active
                   </span>
                 </button>
               </div>
@@ -209,13 +234,8 @@ export const DrawerMenu = ({ isOpen, onClose, onNavigate }) => {
         {/* Footer with Sign Out */}
         <div className="p-4 border-t border-gray-100">
           <button
-            onClick={async () => {
-              if (window.confirm('Sign out from V RIDE Customer Account?')) {
-                onClose();
-                await logoutSession();
-                navigate('/login/customer', { replace: true });
-              }
-            }}
+            type="button"
+            onClick={() => setShowLogoutConfirm(true)}
             className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-black text-red-600 bg-red-50 hover:bg-red-100 transition active:scale-98"
           >
             <LogOut className="w-4 h-4" />
@@ -223,6 +243,30 @@ export const DrawerMenu = ({ isOpen, onClose, onNavigate }) => {
           </button>
         </div>
       </div>
+
+      {showLogoutConfirm && (
+        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-xs w-full p-5 space-y-3 text-center">
+            <h3 className="font-black text-sm text-gray-900">Sign out from V RIDE?</h3>
+            <p className="text-xs text-gray-500">You can sign back in anytime.</p>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setShowLogoutConfirm(false)} className="flex-1 py-2 rounded-xl bg-gray-100 text-xs font-bold text-gray-700">Cancel</button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setShowLogoutConfirm(false);
+                  onClose();
+                  await logoutSession();
+                  navigate('/login/customer', { replace: true });
+                }}
+                className="flex-1 py-2 rounded-xl bg-red-600 text-xs font-black text-white"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ADDRESS MODAL */}
       {showAddressModal && (
@@ -238,52 +282,16 @@ export const DrawerMenu = ({ isOpen, onClose, onNavigate }) => {
               </button>
             </div>
             <div className="space-y-2 text-xs">
-              <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200">
-                <span className="font-black block text-gray-900">🏠 Home</span>
-                <p className="text-gray-500 text-[11px]">19-7-326, I.P.D Colony, Miyapur, Hyderabad</p>
-              </div>
-              <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200">
-                <span className="font-black block text-gray-900">💼 Work</span>
-                <p className="text-gray-500 text-[11px]">Cyber Gateway, Phase 2, Hitec City, Hyderabad</p>
-              </div>
-              <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200">
-                <span className="font-black block text-gray-900">📍 Other</span>
-                <p className="text-gray-500 text-[11px]">Kukatpally Metro Station, Hyderabad</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* PAYMENTS MODAL */}
-      {showPaymentsModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-3">
-            <div className="flex items-center justify-between pb-2 border-b border-gray-100">
-              <h3 className="font-black text-sm text-gray-900">Payment & UPI Methods</h3>
-              <button
-                onClick={() => setShowPaymentsModal(false)}
-                className="w-7 h-7 rounded-full bg-gray-100 flex items-center justify-center text-xs font-bold"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="space-y-2 text-xs">
-              <div className="p-3 rounded-2xl bg-yellow-50 border border-yellow-300 flex items-center justify-between">
-                <div>
-                  <span className="font-black text-gray-900 block">Google Pay / PhonePe UPI</span>
-                  <span className="text-[10px] text-gray-500">srilatha@okhdfcbank</span>
-                </div>
-                <span className="text-xs font-black text-emerald-600">✓ Default</span>
-              </div>
-              <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200">
-                <span className="font-black text-gray-900 block">V RIDE Wallet</span>
-                <span className="text-[10px] text-gray-500">Balance: ₹250.00</span>
-              </div>
-              <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200">
-                <span className="font-black text-gray-900 block">Cash On Delivery</span>
-                <span className="text-[10px] text-gray-500">Pay cash directly to driver or delivery partner</span>
-              </div>
+              {savedAddresses.length === 0 ? (
+                <p className="text-gray-500 text-center py-3">No saved addresses yet.</p>
+              ) : (
+                savedAddresses.map((addr) => (
+                  <div key={addr.id} className="p-3 rounded-2xl bg-gray-50 border border-gray-200">
+                    <span className="font-black block text-gray-900">{addr.type || 'Address'}</span>
+                    <p className="text-gray-500 text-[11px]">{addr.address}</p>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -303,20 +311,15 @@ export const DrawerMenu = ({ isOpen, onClose, onNavigate }) => {
               </button>
             </div>
             <div className="space-y-2 text-xs">
-              <div className="p-3 rounded-2xl bg-yellow-50 border border-yellow-300">
-                <div className="flex items-center justify-between">
-                  <span className="font-black text-black">VRIDE20</span>
-                  <span className="text-emerald-700 font-bold">20% OFF</span>
+              {coupons.map((c) => (
+                <div key={c.id || c.code} className="p-3 rounded-2xl bg-yellow-50 border border-yellow-300">
+                  <div className="flex items-center justify-between">
+                    <span className="font-black text-black">{c.code}</span>
+                    <span className="text-emerald-700 font-bold">{c.title}</span>
+                  </div>
+                  <p className="text-[10px] text-gray-600 mt-1">{c.description}</p>
                 </div>
-                <p className="text-[10px] text-gray-600 mt-1">Valid on all food orders and rides in Hyderabad.</p>
-              </div>
-              <div className="p-3 rounded-2xl bg-yellow-50 border border-yellow-300">
-                <div className="flex items-center justify-between">
-                  <span className="font-black text-black">FIRST50</span>
-                  <span className="text-emerald-700 font-bold">Flat ₹50 OFF</span>
-                </div>
-                <p className="text-[10px] text-gray-600 mt-1">Flat ₹50 discount on your first bike or auto ride.</p>
-              </div>
+              ))}
             </div>
           </div>
         </div>
@@ -331,9 +334,9 @@ export const DrawerMenu = ({ isOpen, onClose, onNavigate }) => {
             </div>
             <h3 className="font-black text-base text-gray-900">V RIDE Ecosystem</h3>
             <p className="text-xs text-gray-500 leading-relaxed">
-              Hyderabad's unified mobility and hyper-local delivery platform. Built for reliable bike taxis, autos, cabs, food orders, and express doorstep courier deliveries.
+              {regionLabel}&apos;s unified mobility and hyper-local delivery platform. Built for reliable bike taxis, autos, cabs, food orders, and express doorstep courier deliveries.
             </p>
-            <p className="text-[10px] text-gray-400 font-bold">Version 2.5.0 · Made with ❤️ for Hyderabad</p>
+            <p className="text-[10px] text-gray-400 font-bold">Version 2.5.0 · Made with ❤️ for {regionLabel}</p>
             <button
               onClick={() => setShowAboutModal(false)}
               className="glass-btn-yellow w-full py-2.5 rounded-2xl text-black font-black text-xs"

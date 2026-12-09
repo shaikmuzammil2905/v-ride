@@ -18,27 +18,48 @@ const STATUS_BADGE = {
   pending: 'bg-yellow-100 text-yellow-800',
   under_review: 'bg-blue-100 text-blue-800',
   approved: 'bg-emerald-100 text-emerald-700',
+  verified: 'bg-emerald-100 text-emerald-700',
   declined: 'bg-red-100 text-red-700',
   rejected: 'bg-red-100 text-red-700'
 };
 
 export const AdminApprovalsModule = ({ applications = [], onRefresh, showToast }) => {
-  const [activeTab, setActiveTab] = useState('pending');
+  const [activeTab, setActiveTab] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'restaurant' | 'rider'
   const [search, setSearch] = useState('');
   const [selectedApp, setSelectedApp] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
 
-  // Decline modal state
+  // Decline / Approve confirm modal state
   const [declineModalOpen, setDeclineModalOpen] = useState(false);
   const [declineReason, setDeclineReason] = useState('');
   const [declineError, setDeclineError] = useState('');
+  const [approveConfirmApp, setApproveConfirmApp] = useState(null);
 
   // Uploaded S3 documents state for selectedApp
   const [appDocuments, setAppDocuments] = useState([]);
   const [docsLoading, setDocsLoading] = useState(false);
   const [docRejectTarget, setDocRejectTarget] = useState(null);
   const [docRejectReason, setDocRejectReason] = useState('');
+  const [docRejectError, setDocRejectError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        onRefresh?.(),
+        new Promise((resolve) => setTimeout(resolve, 280))
+      ]);
+      if (selectedApp) {
+        await loadAppDocuments(selectedApp);
+      }
+      showToast?.('Applications refreshed');
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const loadAppDocuments = async (app) => {
     if (!app) {
@@ -56,8 +77,21 @@ export const AdminApprovalsModule = ({ applications = [], onRefresh, showToast }
   };
 
   useEffect(() => {
+    setDocRejectTarget(null);
+    setDocRejectReason('');
+    setDocRejectError('');
     loadAppDocuments(selectedApp);
   }, [selectedApp?.id]);
+
+  useEffect(() => {
+    if (!selectedApp) return;
+    const stillVisible = filtered.some(
+      (a) => (a.applicationId || a.id) === (selectedApp.applicationId || selectedApp.id)
+    );
+    if (!stillVisible) {
+      setSelectedApp(null);
+    }
+  }, [activeTab, typeFilter, search, applications]);
 
   const handleVerifySingleDocument = async (doc, status, remarks = '') => {
     const res = await strictApiRequest(`/admin/documents/${doc.id}/verify`, {
@@ -70,6 +104,7 @@ export const AdminApprovalsModule = ({ applications = [], onRefresh, showToast }
     }
     setDocRejectTarget(null);
     setDocRejectReason('');
+    setDocRejectError('');
     showToast(`Document ${status}`);
     await loadAppDocuments(selectedApp);
   };
@@ -99,8 +134,9 @@ export const AdminApprovalsModule = ({ applications = [], onRefresh, showToast }
     return true;
   });
 
-  const handleDecision = async (app, decision, remarks = '') => {
-    if (decision === 'approved' && !window.confirm(`Approve ${app.name} (${app.applicationId}) and activate their account?`)) {
+  const handleDecision = async (app, decision, remarks = '', skipConfirm = false) => {
+    if (decision === 'approved' && !skipConfirm) {
+      setApproveConfirmApp(app);
       return;
     }
     setActionLoading(true);
@@ -131,7 +167,7 @@ export const AdminApprovalsModule = ({ applications = [], onRefresh, showToast }
     : [];
 
   return (
-    <div className="space-y-4">
+    <div className={`space-y-4 transition-opacity duration-200 ${refreshing ? 'opacity-40 animate-pulse pointer-events-none' : 'opacity-100'}`}>
       <div className="bg-white rounded-2xl border border-gray-200 p-4 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -144,11 +180,12 @@ export const AdminApprovalsModule = ({ applications = [], onRefresh, showToast }
           </div>
           <button
             type="button"
-            onClick={() => onRefresh?.()}
-            className="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-xs font-black flex items-center gap-1.5"
+            onClick={handleRefresh}
+            disabled={refreshing}
+            className="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 disabled:opacity-60 text-xs font-black flex items-center gap-1.5 transition"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Refresh</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
           </button>
         </div>
 
@@ -159,9 +196,8 @@ export const AdminApprovalsModule = ({ applications = [], onRefresh, showToast }
               key={t.id}
               type="button"
               onClick={() => setActiveTab(t.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-black transition ${
-                activeTab === t.id ? 'bg-[#FFD000] text-black shadow-xs' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-              }`}
+              className={`px-3 py-1.5 rounded-xl text-xs font-black transition ${activeTab === t.id ? 'bg-[#FFD000] text-black shadow-xs' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
             >
               {t.label}
             </button>
@@ -216,7 +252,7 @@ export const AdminApprovalsModule = ({ applications = [], onRefresh, showToast }
                       {app.phone} · {app.email} · {app.area || app.city || 'Hyderabad'}
                     </p>
                     <p className="text-[10px] text-gray-400">
-                      Registered: {app.appliedOn || (app.createdAt ? new Date(app.createdAt).toLocaleDateString() : 'Recent')} · Docs: {app.docs?.length || 0} submitted
+                      Registered: {app.appliedOn || (app.createdAt ? new Date(app.createdAt).toLocaleDateString() : 'Recent')} · Docs: {selectedApp?.id === app.id && appDocuments.length > 0 ? appDocuments.length : (app.docs?.length || 0)} submitted
                     </p>
                   </div>
 
@@ -280,144 +316,180 @@ export const AdminApprovalsModule = ({ applications = [], onRefresh, showToast }
                   ))
                 ) : (
                   <div className="space-y-2">
-                    {appDocuments.map((doc) => (
-                      <div key={doc.id} className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <span className="text-[11px] font-black uppercase text-gray-900 block">
-                              {doc.category.replace(/-/g, ' ')}
-                            </span>
-                            <span className="text-[10px] text-gray-600 block truncate">{doc.originalFilename}</span>
-                            <span className="text-[9px] text-gray-400">
-                              Uploaded: {doc.createdAt ? new Date(doc.createdAt).toLocaleString() : 'Recent'}
-                            </span>
-                          </div>
-                          <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase shrink-0 ${STATUS_BADGE[doc.verificationStatus] || 'bg-yellow-100 text-yellow-800'}`}>
-                            {doc.verificationStatus || 'pending'}
-                          </span>
-                        </div>
-
-                        {doc.viewUrl && doc.mimeType?.startsWith('image/') && (
-                          <a href={doc.viewUrl} target="_blank" rel="noreferrer" className="block rounded-lg overflow-hidden border border-gray-200 bg-white">
-                            <img src={doc.viewUrl} alt={doc.originalFilename} className="w-full h-28 object-cover" />
-                          </a>
-                        )}
-
-                        {doc.adminRemarks && (
-                          <p className="text-[10px] text-red-700 font-semibold bg-red-50 p-1.5 rounded">
-                            Remarks: {doc.adminRemarks}
-                          </p>
-                        )}
-
-                        <div className="flex flex-wrap gap-1.5">
-                          {doc.viewUrl && (
-                            <a
-                              href={doc.viewUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="px-2 py-1 rounded-lg bg-white border border-gray-200 text-[10px] font-bold text-gray-800 inline-flex items-center gap-1"
-                            >
-                              <Eye className="w-3 h-3" /> View
-                            </a>
-                          )}
-                          {doc.downloadUrl && (
-                            <a
-                              href={doc.downloadUrl}
-                              download={doc.originalFilename}
-                              className="px-2 py-1 rounded-lg bg-white border border-gray-200 text-[10px] font-bold text-gray-800 inline-flex items-center gap-1"
-                            >
-                              <Download className="w-3 h-3" /> Download
-                            </a>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleVerifySingleDocument(doc, 'verified', 'Verified by Admin')}
-                            className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-black"
-                          >
-                            Verify
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => { setDocRejectTarget(doc); setDocRejectReason(''); }}
-                            className="px-2 py-1 rounded-lg bg-red-600 text-white text-[10px] font-black"
-                          >
-                            Reject
-                          </button>
-                        </div>
-
-                        {docRejectTarget?.id === doc.id && (
-                          <div className="pt-1 space-y-1.5">
-                            <input
-                              type="text"
-                              value={docRejectReason}
-                              onChange={(e) => setDocRejectReason(e.target.value)}
-                              placeholder="Mandatory rejection reason..."
-                              className="w-full px-2 py-1.5 rounded-lg border border-red-300 text-[10px] bg-white"
-                            />
-                            <div className="flex gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setDocRejectTarget(null)}
-                                className="px-2 py-1 rounded bg-gray-200 text-[10px] font-bold"
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (!docRejectReason.trim()) return;
-                                  handleVerifySingleDocument(doc, 'rejected', docRejectReason.trim());
-                                }}
-                                className="px-2 py-1 rounded bg-red-600 text-white text-[10px] font-black"
-                              >
-                                Confirm Reject
-                              </button>
+                    {appDocuments.map((doc) => {
+                      const effectiveDocStatus =
+                        selectedApp?.status === 'approved' && (!doc.verificationStatus || doc.verificationStatus === 'pending')
+                          ? 'verified'
+                          : String(doc.verificationStatus || 'pending').toLowerCase();
+                      return (
+                        <div key={doc.id} className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-[11px] font-black uppercase text-gray-900 block">
+                                {doc.category.replace(/-/g, ' ')}
+                              </span>
+                              <span className="text-[10px] text-gray-600 block truncate">{doc.originalFilename}</span>
+                              <span className="text-[9px] text-gray-400">
+                                Uploaded: {doc.createdAt ? new Date(doc.createdAt).toLocaleString() : 'Recent'}
+                              </span>
                             </div>
+                            <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase shrink-0 ${STATUS_BADGE[effectiveDocStatus] || 'bg-yellow-100 text-yellow-800'}`}>
+                              {effectiveDocStatus}
+                            </span>
                           </div>
-                        )}
-                      </div>
-                    ))}
+
+                          {doc.viewUrl && doc.mimeType?.startsWith('image/') && (
+                            <a href={doc.viewUrl} target="_blank" rel="noreferrer" className="block rounded-lg overflow-hidden border border-gray-200 bg-white">
+                              <img src={doc.viewUrl} alt={doc.originalFilename} className="w-full h-28 object-cover" />
+                            </a>
+                          )}
+
+                          {doc.adminRemarks && (
+                            <p className={`text-[10px] font-semibold p-1.5 rounded ${effectiveDocStatus === 'rejected'
+                              ? 'text-red-700 bg-red-50'
+                              : 'text-emerald-700 bg-emerald-50'
+                              }`}>
+                              Remarks: {doc.adminRemarks}
+                            </p>
+                          )}
+
+                          <div className="flex flex-wrap gap-1.5">
+                            {doc.viewUrl && (
+                              <a
+                                href={doc.viewUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="px-2 py-1 rounded-lg bg-white border border-gray-200 text-[10px] font-bold text-gray-800 inline-flex items-center gap-1"
+                              >
+                                <Eye className="w-3 h-3" /> View
+                              </a>
+                            )}
+                            {doc.downloadUrl && (
+                              <a
+                                href={doc.downloadUrl}
+                                download={doc.originalFilename}
+                                className="px-2 py-1 rounded-lg bg-white border border-gray-200 text-[10px] font-bold text-gray-800 inline-flex items-center gap-1"
+                              >
+                                <Download className="w-3 h-3" /> Download
+                              </a>
+                            )}
+                            {effectiveDocStatus !== 'verified' && (
+                              <button
+                                type="button"
+                                onClick={() => handleVerifySingleDocument(doc, 'verified', 'Verified by Admin')}
+                                className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-black cursor-pointer"
+                              >
+                                Verify
+                              </button>
+                            )}
+                            {!['verified', 'rejected'].includes(effectiveDocStatus) && (
+                              <button
+                                type="button"
+                                onClick={() => { setDocRejectTarget(doc); setDocRejectReason(''); setDocRejectError(''); }}
+                                className="px-2 py-1 rounded-lg bg-red-600 text-white text-[10px] font-black cursor-pointer"
+                              >
+                                Reject
+                              </button>
+                            )}
+                          </div>
+
+                          {docRejectTarget?.id === doc.id && (
+                            <div className="pt-1 space-y-1.5">
+                              <input
+                                type="text"
+                                value={docRejectReason}
+                                onChange={(e) => { setDocRejectReason(e.target.value); setDocRejectError(''); }}
+                                placeholder="Mandatory rejection reason..."
+                                className="w-full px-2 py-1.5 rounded-lg border border-red-300 text-[10px] bg-white"
+                              />
+                              {docRejectError && (
+                                <p className="text-[10px] font-bold text-red-600">{docRejectError}</p>
+                              )}
+                              <div className="flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => { setDocRejectTarget(null); setDocRejectError(''); }}
+                                  className="px-2 py-1 rounded bg-gray-200 text-[10px] font-bold"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!docRejectReason.trim()) {
+                                      setDocRejectError('Rejection reason is mandatory.');
+                                      showToast?.('Rejection reason is mandatory.');
+                                      return;
+                                    }
+                                    handleVerifySingleDocument(doc, 'rejected', docRejectReason.trim());
+                                  }}
+                                  className="px-2 py-1 rounded bg-red-600 text-white text-[10px] font-black"
+                                >
+                                  Confirm Reject
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
 
               {selectedApp.remarks && (
-                <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 font-semibold">
+                <div className={`p-2.5 rounded-xl border font-semibold ${['declined', 'rejected'].includes(String(selectedApp.status || '').toLowerCase())
+                  ? 'bg-red-50 border-red-200 text-red-700'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                  }`}>
                   <ShieldAlert className="w-3.5 h-3.5 inline mr-1" />
                   Remarks: {selectedApp.remarks}
                 </div>
               )}
 
               {/* Action Buttons */}
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={actionLoading}
-                  onClick={() => handleDecision(selectedApp, 'approved', 'Verified and approved by Admin')}
-                  className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black flex items-center justify-center gap-1"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Approve</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={actionLoading}
-                  onClick={() => { setDeclineError(''); setDeclineReason(''); setDeclineModalOpen(true); }}
-                  className="py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-black flex items-center justify-center gap-1"
-                >
-                  <XCircle className="w-3.5 h-3.5" />
-                  <span>Decline</span>
-                </button>
-              </div>
-              <button
-                type="button"
-                disabled={actionLoading}
-                onClick={() => handleDecision(selectedApp, 'under_review', 'Moved to Under Review for additional verification')}
-                className="w-full py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 font-black flex items-center justify-center gap-1"
-              >
-                <Clock className="w-3.5 h-3.5" />
-                <span>Move to Under Review</span>
-              </button>
+              {selectedApp.status === 'approved' ? (
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 font-black text-center flex items-center justify-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Application Approved &amp; Active</span>
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={actionLoading}
+                      onClick={() => handleDecision(selectedApp, 'approved', 'Verified and approved by Admin')}
+                      className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Approve</span>
+                    </button>
+                    {!['declined', 'rejected'].includes(String(selectedApp.status || '').toLowerCase()) && (
+                      <button
+                        type="button"
+                        disabled={actionLoading}
+                        onClick={() => { setDeclineError(''); setDeclineReason(''); setDeclineModalOpen(true); }}
+                        className="py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-black flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>Decline</span>
+                      </button>
+                    )}
+                  </div>
+                  {selectedApp.status !== 'under_review' && (
+                    <button
+                      type="button"
+                      disabled={actionLoading}
+                      onClick={() => handleDecision(selectedApp, 'under_review', 'Moved to Under Review for additional verification')}
+                      className="w-full py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 font-black flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>Move to Under Review</span>
+                    </button>
+                  )}
+                </>
+              )}
 
               {Array.isArray(selectedApp.verificationHistory) && selectedApp.verificationHistory.length > 0 && (
                 <div className="pt-2 border-t space-y-1.5">
@@ -436,6 +508,39 @@ export const AdminApprovalsModule = ({ applications = [], onRefresh, showToast }
           )}
         </div>
       </div>
+
+      {/* Approve Confirmation Modal */}
+      {approveConfirmApp && (
+        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-3 text-xs">
+            <h3 className="font-black text-sm text-gray-900">Approve {approveConfirmApp.name}</h3>
+            <p className="text-gray-600">
+              Approve <strong>{approveConfirmApp.name}</strong> ({approveConfirmApp.applicationId}) and activate their account?
+            </p>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setApproveConfirmApp(null)}
+                className="py-2.5 rounded-xl bg-gray-100 font-bold text-gray-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={() => {
+                  const target = approveConfirmApp;
+                  setApproveConfirmApp(null);
+                  handleDecision(target, 'approved', '', true);
+                }}
+                className="py-2.5 rounded-xl bg-emerald-600 text-white font-black"
+              >
+                Confirm Approve
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Mandatory Decline Reason Modal */}
       {declineModalOpen && selectedApp && (

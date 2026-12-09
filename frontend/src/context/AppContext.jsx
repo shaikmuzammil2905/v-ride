@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { DEFAULT_HYDERABAD_DATA, authApiRequest, detectCurrentGpsWithAddress } from '../services/api';
+import { DEFAULT_HYDERABAD_DATA, apiRequest, authApiRequest } from '../services/api';
 import { getSocket, joinSocketRoom } from '../services/socket';
 
 const AppContext = createContext();
@@ -41,11 +41,10 @@ export const AppProvider = ({ children }) => {
     setAuthUser(user);
 
     if (user.role === 'customer') {
-      setCurrentUser((prev) => ({
-        ...prev,
+      setCurrentUser({
         ...user,
-        savedAddresses: user.savedAddresses?.length ? user.savedAddresses : prev.savedAddresses
-      }));
+        savedAddresses: Array.isArray(user.savedAddresses) ? user.savedAddresses : []
+      });
     } else if (user.role === 'rider') {
       setCurrentPartner((prev) => ({ ...prev, ...user }));
     }
@@ -60,8 +59,21 @@ export const AppProvider = ({ children }) => {
     clearLegacyRoleKeys();
     localStorage.removeItem('vride_auth_token');
     localStorage.removeItem('vride_auth_user');
+    localStorage.removeItem('vride_user');
+    localStorage.removeItem('vride_active_food_order');
+    localStorage.removeItem('vride_location_confirmed');
+    localStorage.removeItem('vride_location_manual');
+    localStorage.removeItem('vride_selected_location');
+    localStorage.removeItem('vride_selected_address');
+    localStorage.removeItem('vride_selected_coords');
     setAuthToken(null);
     setAuthUser(null);
+    setActiveFoodOrder(null);
+    setActiveRide(null);
+    setActiveParcel(null);
+    setCartItems([]);
+    setLocationConfirmed(false);
+    setSelectedLocationState('Select Location');
   }, []);
 
   useEffect(() => {
@@ -78,7 +90,10 @@ export const AppProvider = ({ children }) => {
         setAuthUser(res.user);
         localStorage.setItem('vride_auth_user', JSON.stringify(res.user));
         if (res.user.role === 'customer') {
-          setCurrentUser((prev) => ({ ...prev, ...res.user }));
+          setCurrentUser({
+            ...res.user,
+            savedAddresses: Array.isArray(res.user.savedAddresses) ? res.user.savedAddresses : []
+          });
         }
       } else if (res?.status === 401) {
         clearLegacyRoleKeys();
@@ -105,7 +120,8 @@ export const AppProvider = ({ children }) => {
     return saved ? JSON.parse(saved) : DEFAULT_HYDERABAD_DATA.partner;
   });
 
-  // Customer selected location (persisted and shared across Home, Rides, Food, Parcel)
+  // Customer selected location (always asked on app open; shared across Home, Rides, Food, Parcel)
+  const [locationConfirmed, setLocationConfirmed] = useState(false);
   const [selectedLocation, setSelectedLocationState] = useState(() => {
     return localStorage.getItem('vride_selected_location') || 'Select Location';
   });
@@ -139,6 +155,8 @@ export const AppProvider = ({ children }) => {
     }
     if (manual) {
       localStorage.setItem('vride_location_manual', '1');
+      localStorage.setItem('vride_location_confirmed', '1');
+      setLocationConfirmed(true);
     }
   }, []);
 
@@ -149,26 +167,6 @@ export const AppProvider = ({ children }) => {
     [updateLocation]
   );
 
-  // Auto-detect real location on initial load if the user has not chosen a manual location yet
-  useEffect(() => {
-    const hasManual = localStorage.getItem('vride_location_manual') === '1';
-    if (hasManual && localStorage.getItem('vride_selected_location')) return;
-    let active = true;
-    detectCurrentGpsWithAddress().then((gps) => {
-      if (!active || !gps) return;
-      const label = gps.shortLabel || (gps.area && gps.city ? `${gps.area}, ${gps.city}` : gps.city);
-      if (label) {
-        updateLocation({
-          label,
-          address: gps.address || label,
-          coords: [gps.lat, gps.lng],
-          manual: false
-        });
-      }
-    });
-    return () => { active = false; };
-  }, [updateLocation]);
-
   // Customer Active Booking / Order states
   const [activeRide, setActiveRide] = useState(null);
   const [activeParcel, setActiveParcel] = useState(null);
@@ -178,11 +176,42 @@ export const AppProvider = ({ children }) => {
     return saved ? JSON.parse(saved) : null;
   });
 
-  // Real-time Socket.io sync for Customer active ride/order status & rider GPS
+  const [activeBoundary, setActiveBoundary] = useState({
+    id: 'bnd_default',
+    name: 'Telangana & Andhra Pradesh',
+    mode: 'multiple_states',
+    states: ['Telangana', 'Andhra Pradesh'],
+    cities: [],
+    enabled: true,
+    isActive: true
+  });
+
+  const refreshActiveBoundary = useCallback(async () => {
+    const res = await apiRequest('/boundaries/active');
+    if (res?.success && res.data) {
+      setActiveBoundary(res.data);
+    }
+  }, []);
+
   useEffect(() => {
+    refreshActiveBoundary();
     const socket = getSocket();
     if (!socket) return;
-    joinSocketRoom({ role: 'customer', userId: currentUser?.id });
+    const onBoundaryUpdate = (bnd) => {
+      if (bnd && bnd.mode) setActiveBoundary(bnd);
+    };
+    socket.on('boundary:updated', onBoundaryUpdate);
+    return () => {
+      socket.off('boundary:updated', onBoundaryUpdate);
+    };
+  }, [refreshActiveBoundary]);
+
+  // Real-time Socket.io sync for Customer active ride/order status & rider GPS
+  useEffect(() => {
+    if (authUser?.role !== 'customer') return;
+    const socket = getSocket();
+    if (!socket) return;
+    joinSocketRoom({ role: 'customer', userId: authUser?.id || currentUser?.id });
 
     const onJobStatus = (payload) => {
       if (!payload) return;
@@ -190,17 +219,17 @@ export const AppProvider = ({ children }) => {
         setActiveRide((prev) =>
           prev && prev.id === payload.jobId
             ? {
-                ...prev,
-                status: payload.status,
-                ...(payload.rider
-                  ? {
-                      partnerName: payload.rider.name || prev.partnerName,
-                      partnerPhone: payload.rider.phone || prev.partnerPhone,
-                      vehicleModel: payload.rider.vehicleModel || prev.vehicleModel,
-                      partnerRating: payload.rider.rating || prev.partnerRating
-                    }
-                  : {})
-              }
+              ...prev,
+              status: payload.status,
+              ...(payload.rider
+                ? {
+                  partnerName: payload.rider.name || prev.partnerName,
+                  partnerPhone: payload.rider.phone || prev.partnerPhone,
+                  vehicleModel: payload.rider.vehicleModel || prev.vehicleModel,
+                  partnerRating: payload.rider.rating || prev.partnerRating
+                }
+                : {})
+            }
             : prev
         );
       } else if (payload.jobType === 'parcel') {
@@ -234,20 +263,13 @@ export const AppProvider = ({ children }) => {
       socket.off('order:status_update', onOrderStatus);
       socket.off('rider:location_update', onRiderLocation);
     };
-  }, [currentUser?.id]);
+  }, [authUser?.role, authUser?.id, currentUser?.id]);
 
-  // Food Cart
-  const [cartItems, setCartItems] = useState([
-    { id: 'menu_cb_paradise', name: 'Chicken Biryani', price: 299, quantity: 1, restaurantId: 'rest_paradise', isVeg: false },
-    { id: 'menu_mb_paradise', name: 'Mutton Biryani', price: 299, quantity: 1, restaurantId: 'rest_paradise', isVeg: false }
-  ]);
+  // Food Cart (starts empty; single-restaurant scoped)
+  const [cartItems, setCartItems] = useState([]);
 
-  // Notifications
-  const [notifications, setNotifications] = useState([
-    { id: 1, title: 'Rider Assigned', desc: 'Ramesh K has accepted your ride request.', time: '2m ago', read: false },
-    { id: 2, title: 'Food Order Arriving', desc: 'Your Paradise Biryani order is 8 mins away.', time: '5m ago', read: false },
-    { id: 3, title: 'Special Promo', desc: 'Use VRIDE20 for 20% off on your next food order!', time: '1h ago', read: true }
-  ]);
+  // Notifications (start empty; populated from real-time events)
+  const [notifications, setNotifications] = useState([]);
 
   // Save changes to localStorage
   useEffect(() => {
@@ -259,22 +281,30 @@ export const AppProvider = ({ children }) => {
   }, [currentPartner]);
 
   useEffect(() => {
-    if (activeFoodOrder) {
+    const doneStatuses = ['delivered', 'completed', 'cancelled'];
+    if (activeFoodOrder && !doneStatuses.includes(String(activeFoodOrder.status || '').toLowerCase())) {
       localStorage.setItem('vride_active_food_order', JSON.stringify(activeFoodOrder));
+    } else {
+      localStorage.removeItem('vride_active_food_order');
     }
   }, [activeFoodOrder]);
 
   // Cart calculations
-  const cartSubtotal = cartItems.reduce((acc, item) => acc + (item.price * item.quantity), 0);
-  const cartCount = cartItems.reduce((acc, item) => acc + item.quantity, 0);
+  const cartSubtotal = cartItems.reduce((acc, item) => acc + (Number(item.price || 0) * Number(item.quantity || 1)), 0);
+  const cartCount = cartItems.reduce((acc, item) => acc + Number(item.quantity || 1), 0);
+  const cartRestaurantId = cartItems[0]?.restaurantId || null;
+  const cartRestaurantName = cartItems[0]?.restaurantName || '';
 
-  const addToCart = (item, restaurantId = 'rest_paradise') => {
+  const addToCart = (item, restaurantId = 'rest_paradise', restaurantName = '') => {
     setCartItems(prev => {
+      if (prev.length > 0 && prev[0].restaurantId && prev[0].restaurantId !== restaurantId) {
+        return [{ ...item, quantity: 1, restaurantId, restaurantName }];
+      }
       const existing = prev.find(i => i.id === item.id);
       if (existing) {
         return prev.map(i => i.id === item.id ? { ...i, quantity: i.quantity + 1 } : i);
       }
-      return [...prev, { ...item, quantity: 1, restaurantId }];
+      return [...prev, { ...item, quantity: 1, restaurantId, restaurantName }];
     });
   };
 
@@ -300,8 +330,9 @@ export const AppProvider = ({ children }) => {
   };
 
   const deductFromWallet = (amount) => {
-    if ((currentUser.walletBalance || 0) >= amount) {
-      setCurrentUser(prev => ({ ...prev, walletBalance: prev.walletBalance - amount }));
+    const amt = Number(amount);
+    if (amt > 0 && (currentUser.walletBalance || 0) >= amt) {
+      setCurrentUser(prev => ({ ...prev, walletBalance: prev.walletBalance - amt }));
       return true;
     }
     return false;
@@ -327,6 +358,10 @@ export const AppProvider = ({ children }) => {
         setSelectedLocation,
         selectedAddress,
         selectedCoords,
+        locationConfirmed,
+        activeBoundary,
+        setActiveBoundary,
+        refreshActiveBoundary,
         updateLocation,
         activeRide,
         setActiveRide,
@@ -340,6 +375,8 @@ export const AppProvider = ({ children }) => {
         setCartItems,
         cartSubtotal,
         cartCount,
+        cartRestaurantId,
+        cartRestaurantName,
         addToCart,
         removeFromCart,
         clearCart,

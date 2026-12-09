@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import { v4 as uuidv4 } from 'uuid';
 import { query, withTransaction } from '../config/db.js';
 import { readS3Store, writeS3Store } from '../config/s3Store.js';
+import { getActiveBoundary, validateRiderOnboardingZones } from '../services/boundaryService.js';
 
 const normalizePhone10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
 
@@ -63,6 +64,7 @@ export const onboardingController = {
       const bankDetails = {
         accountHolder: body.accountHolder || body.ownerName,
         bankName: body.bankName || '',
+        accountNumber: body.accountNumber ? String(body.accountNumber).trim() : '',
         accountNumberMasked: body.accountNumber ? '••••' + String(body.accountNumber).slice(-4) : '',
         ifscCode: body.ifscCode || ''
       };
@@ -301,6 +303,7 @@ export const onboardingController = {
       const bankDetails = {
         accountHolder: body.accountHolder || body.fullName,
         bankName: body.bankName || '',
+        accountNumber: body.accountNumber ? String(body.accountNumber).trim() : '',
         accountNumberMasked: body.accountNumber ? '••••' + String(body.accountNumber).slice(-4) : '',
         ifscCode: body.ifscCode || ''
       };
@@ -333,6 +336,23 @@ export const onboardingController = {
           });
         }
 
+        const cleanZones = Array.isArray(body.serviceZones)
+          ? [...new Set(body.serviceZones.map((z) => String(z || '').trim()).filter(Boolean))]
+          : [];
+        const resolvedPreferred = cleanZones.length > 0
+          ? cleanZones.join(', ')
+          : (body.preferredLocation || 'Miyapur, Hyderabad');
+        const resolvedCity = cleanZones[0] || body.city || 'Hyderabad';
+
+        const activeBoundary = await getActiveBoundary();
+        const onboardingCheck = validateRiderOnboardingZones(cleanZones, resolvedPreferred, gps, activeBoundary);
+        if (!onboardingCheck.allowed) {
+          return res.status(400).json({
+            success: false,
+            message: onboardingCheck.message
+          });
+        }
+
         const riderRecord = await withTransaction(async (client) => {
           const { rows } = await client.query(
             `INSERT INTO partners
@@ -342,9 +362,9 @@ export const onboardingController = {
             [
               riderId, appId, body.fullName, body.mobile, cleanEmail,
               body.dob || '', body.address || '', body.emergencyContact || '',
-              body.city || 'Hyderabad', vehicleTypeLower, body.vehicleModel || '',
+              resolvedCity, vehicleTypeLower, body.vehicleModel || '',
               body.vehicleNumber, JSON.stringify(services),
-              body.preferredLocation || 'Miyapur, Hyderabad', body.availability || 'Full-time',
+              resolvedPreferred, body.availability || 'Full-time',
               JSON.stringify(gps), JSON.stringify(documents), JSON.stringify(bankDetails)
             ]
           );
@@ -511,16 +531,23 @@ export const onboardingController = {
           return res.status(404).json({ success: false, message: 'No onboarding application found.' });
         }
         const r = rows[0];
+        const safeHistory = (Array.isArray(r.verification_history) ? r.verification_history : []).map((h) => ({
+          status: h.status,
+          action: h.action,
+          remarks: h.remarks || '',
+          timestamp: h.timestamp
+        }));
         return res.json({
           success: true,
           data: {
-            ...(r.payload || {}),
             id: r.target_id,
             applicationId: r.id,
             type: r.type,
+            name: r.name,
+            appliedOn: r.payload?.appliedOn || (r.created_at ? new Date(r.created_at).toLocaleDateString('en-IN') : ''),
             status: r.status,
-            remarks: r.remarks,
-            verificationHistory: r.verification_history || [],
+            remarks: r.remarks || '',
+            verificationHistory: safeHistory,
             createdAt: r.created_at,
             updatedAt: r.updated_at
           }
@@ -538,7 +565,27 @@ export const onboardingController = {
       if (!match) {
         return res.status(404).json({ success: false, message: 'No onboarding application found.' });
       }
-      return res.json({ success: true, data: match });
+      const safeHistory = (Array.isArray(match.verificationHistory) ? match.verificationHistory : []).map((h) => ({
+        status: h.status,
+        action: h.action,
+        remarks: h.remarks || '',
+        timestamp: h.timestamp
+      }));
+      return res.json({
+        success: true,
+        data: {
+          id: match.id,
+          applicationId: match.applicationId,
+          type: match.type,
+          name: match.name,
+          appliedOn: match.appliedOn || '',
+          status: match.status,
+          remarks: match.remarks || '',
+          verificationHistory: safeHistory,
+          createdAt: match.createdAt,
+          updatedAt: match.updatedAt
+        }
+      });
     } catch (err) {
       console.error('Track onboarding status error:', err);
       return res.status(500).json({ success: false, message: 'Failed to fetch application status.' });
@@ -650,6 +697,17 @@ export const onboardingController = {
             `UPDATE auth_accounts SET active = $1, status = $2, updated_at = NOW() WHERE profile_id = $3`,
             [normalizedDecision === 'approved', normalizedDecision, id]
           );
+          if (normalizedDecision === 'approved') {
+            await client.query(
+              `UPDATE uploaded_documents
+               SET verification_status = 'verified',
+                   admin_remarks = COALESCE(NULLIF(admin_remarks, ''), 'Verified by Admin'),
+                   verified_at = NOW()
+               WHERE (owner_id = $1 OR application_id IN (SELECT id FROM onboarding_applications WHERE target_id = $1 OR id = $1))
+                 AND verification_status = 'pending'`,
+              [id]
+            );
+          }
           await client.query(
             `INSERT INTO audit_logs (id, admin_name, action, module, related_record)
              VALUES ($1,$2,$3,$4,$5)`,

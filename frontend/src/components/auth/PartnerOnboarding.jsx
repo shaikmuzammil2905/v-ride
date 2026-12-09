@@ -4,9 +4,13 @@ import {
   FileText, Building2, User, ShieldCheck, Search
 } from 'lucide-react';
 import { strictApiRequest, detectCurrentGpsWithAddress } from '../../services/api';
+import { useApp } from '../../context/AppContext';
+import { FALLBACK_INDIA_CATALOG, getOnboardingSummary, getPermittedOnboardingCatalog, validateRiderOnboardingZones } from '../../utils/boundaryHelper';
 import DocumentUploadField from './DocumentUploadField';
+import { GoogleSignInButton } from './AuthShared';
 
 export const PartnerOnboarding = ({ onBackToLogin }) => {
+  const { activeBoundary } = useApp();
   const [selectedType, setSelectedType] = useState(null); // null | 'restaurant' | 'rider' | 'track'
   const [submittedApp, setSubmittedApp] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -101,12 +105,42 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
     ifscCode: '',
     bankProofName: '',
     services: ['Food Delivery', 'Parcel Delivery', 'Customer Pick & Drop'],
-    preferredLocation: 'Miyapur, Hyderabad',
-    city: 'Hyderabad',
+    serviceZones: [],
+    preferredLocation: '',
+    city: '',
     availability: 'Full-time',
-    gps: { lat: 17.4948, lng: 78.3578 },
+    gps: null,
     termsAccepted: false
   });
+  const [zoneStateFilter, setZoneStateFilter] = useState('Telangana');
+
+  const resolveZoneCoords = (zones = []) => {
+    for (const z of zones) {
+      const zLow = String(z || '').toLowerCase();
+      for (const st of FALLBACK_INDIA_CATALOG) {
+        const matchedCity = (st.cities || []).find((c) => c.city.toLowerCase() === zLow);
+        if (matchedCity) return { lat: matchedCity.lat, lng: matchedCity.lng };
+        if (st.state.toLowerCase() === zLow && st.cities?.[0]) {
+          return { lat: st.cities[0].lat, lng: st.cities[0].lng };
+        }
+      }
+    }
+    return null;
+  };
+
+  const toggleServiceZone = (zone) => {
+    setRiderForm((p) => {
+      const exists = p.serviceZones.includes(zone);
+      const next = exists ? p.serviceZones.filter((z) => z !== zone) : [...p.serviceZones, zone];
+      return {
+        ...p,
+        serviceZones: next,
+        city: next[0] || '',
+        preferredLocation: next.length ? next.join(', ') : '',
+        gps: resolveZoneCoords(next)
+      };
+    });
+  };
 
   const [detectingGps, setDetectingGps] = useState(false);
 
@@ -195,6 +229,16 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
     }
     if (!riderForm.termsAccepted) {
       setError('Please accept the Terms & Conditions to submit your application.');
+      return;
+    }
+    const zoneCheck = validateRiderOnboardingZones(
+      riderForm.serviceZones,
+      riderForm.preferredLocation,
+      riderForm.gps,
+      activeBoundary
+    );
+    if (!zoneCheck.allowed) {
+      setError(zoneCheck.message || 'Rider onboarding is restricted to active service areas.');
       return;
     }
     setLoading(true);
@@ -385,6 +429,17 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
         {/* Section 1: Owner Information */}
         <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200 space-y-2.5">
           <h4 className="font-black text-gray-900 flex items-center gap-1.5"><User className="w-3.5 h-3.5" /> 1. Owner Information</h4>
+          <GoogleSignInButton
+            showDivider={false}
+            label="Continue with Google (Auto-fill Name & Email)"
+            onSelectAccount={({ name, email }) =>
+              setRestForm((prev) => ({
+                ...prev,
+                ownerName: prev.ownerName || name,
+                email
+              }))
+            }
+          />
           <input type="text" placeholder="Owner Full Name *" required value={restForm.ownerName} onChange={(e) => setRestForm({ ...restForm, ownerName: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
           <div className="grid grid-cols-2 gap-2">
             <input type="tel" placeholder="Mobile Number *" required value={restForm.mobile} onChange={(e) => setRestForm({ ...restForm, mobile: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
@@ -546,6 +601,17 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
       {/* Section 1: Personal Information */}
       <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200 space-y-2.5">
         <h4 className="font-black text-gray-900 flex items-center gap-1.5"><User className="w-3.5 h-3.5" /> 1. Personal Information</h4>
+        <GoogleSignInButton
+          showDivider={false}
+          label="Continue with Google (Auto-fill Name & Email)"
+          onSelectAccount={({ name, email }) =>
+            setRiderForm((prev) => ({
+              ...prev,
+              fullName: prev.fullName || name,
+              email
+            }))
+          }
+        />
         <input type="text" placeholder="Full Name *" required value={riderForm.fullName} onChange={(e) => setRiderForm({ ...riderForm, fullName: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
         <div className="grid grid-cols-2 gap-2">
           <input type="tel" placeholder="Mobile Number *" required value={riderForm.mobile} onChange={(e) => setRiderForm({ ...riderForm, mobile: e.target.value })} className="px-3 py-2 rounded-xl border bg-white font-semibold" />
@@ -676,17 +742,98 @@ export const PartnerOnboarding = ({ onBackToLogin }) => {
             </label>
           ))}
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <input type="text" placeholder="Preferred Working Area" value={riderForm.preferredLocation} onChange={(e) => setRiderForm({ ...riderForm, preferredLocation: e.target.value })} className="px-3 py-2 rounded-xl border bg-white font-semibold" />
-          <select value={riderForm.availability} onChange={(e) => setRiderForm({ ...riderForm, availability: e.target.value })} className="px-3 py-2 rounded-xl border bg-white font-bold">
+        <div>
+          <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">Work Availability</label>
+          <select value={riderForm.availability} onChange={(e) => setRiderForm({ ...riderForm, availability: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-bold">
             <option value="Full-time">Full-time</option>
             <option value="Part-time">Part-time</option>
           </select>
         </div>
-        <button type="button" onClick={() => detectGps('rider')} className="w-full py-2 rounded-xl bg-white border font-bold text-gray-700 flex items-center justify-center gap-1">
-          <MapPin className="w-3.5 h-3.5 text-red-500" />
-          <span>GPS Location: {riderForm.gps.lat}, {riderForm.gps.lng}</span>
-        </button>
+
+        <div className="p-2.5 rounded-xl bg-white border border-gray-200 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-black text-gray-800">Operating States &amp; Cities (Select Multiple)</span>
+            <span className="text-[10px] font-bold text-gray-500">{riderForm.serviceZones.length} selected</span>
+          </div>
+
+          <p className="text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-1 rounded-lg">
+            Onboarding open in: <strong>{getOnboardingSummary(activeBoundary)}</strong>
+          </p>
+
+          {(() => {
+            const permittedCatalog = getPermittedOnboardingCatalog(activeBoundary, FALLBACK_INDIA_CATALOG);
+            if (permittedCatalog.length === 0) {
+              return (
+                <p className="text-[11px] font-bold text-red-600">
+                  Rider onboarding is currently paused by Admin.
+                </p>
+              );
+            }
+            const activeStateEntry = permittedCatalog.find((s) => s.state === zoneStateFilter) || permittedCatalog[0];
+            const allowWholeStateSelection =
+              !activeBoundary?.enabled ||
+              activeBoundary?.onboardingSameAsService === false ||
+              ['entire_state', 'multiple_states', 'across_india'].includes(activeBoundary?.mode);
+            return (
+              <>
+                {allowWholeStateSelection && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {permittedCatalog.map((st) => {
+                      const active = riderForm.serviceZones.includes(st.state);
+                      return (
+                        <button
+                          key={`st-${st.state}`}
+                          type="button"
+                          onClick={() => toggleServiceZone(st.state)}
+                          className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                            active ? 'bg-[#FFD000] border-[#FFD000] text-black' : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'
+                          }`}
+                        >
+                          {active ? '✓ ' : '+ '}{st.state}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 pt-1 border-t border-gray-100">
+                  <select
+                    value={activeStateEntry?.state || ''}
+                    onChange={(e) => setZoneStateFilter(e.target.value)}
+                    className="px-2 py-1 rounded-lg border border-gray-200 bg-gray-50 text-[10px] font-bold"
+                  >
+                    {permittedCatalog.map((st) => (
+                      <option key={st.state} value={st.state}>{st.state}</option>
+                    ))}
+                  </select>
+                  <div className="flex flex-wrap gap-1 flex-1">
+                    {(activeStateEntry?.cities || []).map((c) => {
+                      const active = riderForm.serviceZones.includes(c.city);
+                      return (
+                        <button
+                          key={`ct-${c.city}`}
+                          type="button"
+                          onClick={() => toggleServiceZone(c.city)}
+                          className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                            active ? 'bg-black border-black text-[#FFD000]' : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'
+                          }`}
+                        >
+                          {active ? '✓ ' : '+ '}{c.city}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+
+          {riderForm.serviceZones.length > 0 && (
+            <p className="text-[10px] font-bold text-emerald-700">
+              Selected Zones: {riderForm.serviceZones.join(', ')}
+            </p>
+          )}
+        </div>
       </div>
 
       {/* Section 6: Account Activation */}

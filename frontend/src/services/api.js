@@ -547,26 +547,49 @@ export function calcDistanceKm(c1, c2) {
   return Math.max(1.0, Number((2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(1)));
 }
 
-async function reverseGeocodeCoords(lat, lng) {
-  const token = import.meta.env.VITE_MAPBOX_TOKEN || '';
-  if (token) {
+export async function reverseGeocodeCoords(lat, lng) {
+  const googleKey = import.meta.env.VITE_GOOGLE_GEOCODING_API_KEY || '';
+  if (googleKey) {
     try {
-      const mbRes = await fetch(
-        `https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?access_token=${token}&types=neighborhood,locality,place,address&limit=1`
+      const gRes = await fetch(
+        `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${encodeURIComponent(googleKey)}`
       );
-      if (mbRes.ok) {
-        const mbData = await mbRes.json();
-        const feat = mbData?.features?.[0];
-        if (feat) {
-          const ctx = Array.isArray(feat.context) ? feat.context : [];
-          const findCtx = (prefix) => ctx.find((c) => c.id?.startsWith(prefix))?.text;
-          const area = findCtx('neighborhood.') || findCtx('locality.') || feat.text || 'Current Area';
-          const city = findCtx('place.') || findCtx('district.') || 'Hyderabad';
+      if (gRes.ok) {
+        const gData = await gRes.json();
+        const first = gData?.status === 'OK' ? gData.results?.[0] : null;
+        if (first) {
+          const comps = Array.isArray(first.address_components) ? first.address_components : [];
+          const findComp = (type) => comps.find((c) => c.types?.includes(type))?.long_name;
+          const area =
+            findComp('sublocality_level_2') ||
+            findComp('neighborhood') ||
+            findComp('sublocality_level_1') ||
+            findComp('sublocality') ||
+            findComp('route') ||
+            '';
+          const city =
+            findComp('locality') ||
+            findComp('administrative_area_level_2') ||
+            findComp('administrative_area_level_1') ||
+            'Hyderabad';
+          const premiseResult = (gData.results || []).find((r) =>
+            Array.isArray(r.types) && (r.types.includes('premise') || r.types.includes('establishment') || r.types.includes('point_of_interest'))
+          );
+          const buildingComps = premiseResult?.address_components || comps;
+          const buildingName =
+            buildingComps.find((c) => c.types?.includes('premise') || c.types?.includes('point_of_interest') || c.types?.includes('establishment'))?.long_name ||
+            '';
+          const shortLabel = area && city && area !== city ? `${area}, ${city}` : city;
+          const baseFormatted = premiseResult?.formatted_address || first.formatted_address || shortLabel;
+          const address =
+            buildingName && !baseFormatted.toLowerCase().includes(buildingName.toLowerCase())
+              ? `${buildingName}, ${baseFormatted}`
+              : baseFormatted;
           return {
-            area,
+            area: area || city,
             city,
-            shortLabel: area && city && area !== city ? `${area}, ${city}` : feat.text || `${city}`,
-            address: feat.place_name || `${area}, ${city}`
+            shortLabel,
+            address
           };
         }
       }
@@ -628,7 +651,7 @@ async function detectIpApproxLocation() {
 }
 
 // --- Automatic GPS, IP Fallback & Reverse Geocoding Helper ---
-export async function detectCurrentGpsWithAddress() {
+export async function detectCurrentGpsWithAddress({ strictGps = false } = {}) {
   const isInsecureOrigin =
     typeof window !== 'undefined' &&
     window.location.protocol === 'http:' &&
@@ -648,15 +671,17 @@ export async function detectCurrentGpsWithAddress() {
         (err) => {
           geoError =
             err?.code === 1
-              ? 'Location permission denied. Search or choose your area below.'
-              : 'Unable to fetch exact GPS signal right now.';
+              ? 'Location permission is OFF or denied. Please allow location access in your browser/device settings, or search your area manually below.'
+              : 'Device GPS / Location is turned OFF or unavailable. Please turn ON location services and retry, or search manually below.';
           resolve(null);
         },
-        { enableHighAccuracy: true, timeout: 7000, maximumAge: 30000 }
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
       );
     });
   } else if (isInsecureOrigin) {
-    geoError = 'Browser disables exact GPS on HTTP sites; estimated by network or search below.';
+    geoError = 'Browser disables GPS on non-HTTPS links. Please search your area manually below.';
+  } else {
+    geoError = 'GPS is not supported on this device/browser. Please search your area manually below.';
   }
 
   if (coords) {
@@ -682,6 +707,14 @@ export async function detectCurrentGpsWithAddress() {
     };
   }
 
+  if (strictGps) {
+    return {
+      isFallback: true,
+      gpsUnavailable: true,
+      notice: geoError || 'Location is turned OFF or unavailable. Please turn on Location or search manually below.'
+    };
+  }
+
   // Fallback to real client IP location when browser blocks GPS on HTTP or permission is unavailable
   const ipLoc = await detectIpApproxLocation();
   if (ipLoc) {
@@ -704,61 +737,140 @@ export async function detectCurrentGpsWithAddress() {
   };
 }
 
-// --- Mapbox Place Search Autocomplete (with Nominatim fallback) ---
-export async function searchMapboxPlaces(queryText, proximityCoords = [17.4483, 78.3915]) {
+// Telangana & Andhra Pradesh Bounding Box: [minLng, minLat, maxLng, maxLat]
+const TS_AP_BBOX = '76.7,12.6,84.8,19.9';
+
+// --- Google Geolocation / Geocoding + Nominatim Place Search (Area, Street, Building & City Search across India) ---
+export async function searchPlaces(queryText, proximityCoords = [17.4483, 78.3915]) {
   const clean = (queryText || '').trim();
   if (clean.length < 2) return [];
-  const token = import.meta.env.VITE_MAPBOX_TOKEN || '';
-  const prox =
-    Array.isArray(proximityCoords) && proximityCoords.length >= 2
-      ? `${proximityCoords[1]},${proximityCoords[0]}`
-      : '78.3915,17.4483';
+  const googleKey = import.meta.env.VITE_GOOGLE_GEOCODING_API_KEY || import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
 
-  if (token) {
-    try {
-      const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(clean)}.json?access_token=${token}&country=in&proximity=${prox}&types=poi,address,neighborhood,locality,place&limit=6`;
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        const features = data.features || [];
-        if (features.length > 0) {
-          return features.map((f) => {
-            const ctx = Array.isArray(f.context) ? f.context : [];
-            const city = ctx.find((c) => c.id?.startsWith('place.'))?.text || '';
-            const shortLabel = city && f.text && city !== f.text ? `${f.text}, ${city}` : (f.text || f.place_name);
-            return {
-              id: f.id,
-              title: f.text || f.place_name,
-              shortLabel,
-              address: f.place_name,
-              coords: [f.center[1], f.center[0]] // [lat, lng]
-            };
-          });
-        }
-      }
-    } catch {
-      // fall through to Nominatim
+  const results = [];
+  const seen = new Set();
+  const pushUnique = (item) => {
+    const key = (item.title || '').toLowerCase() + '|' + Math.round(item.coords[0] * 1000) + ',' + Math.round(item.coords[1] * 1000);
+    if (!seen.has(key)) {
+      seen.add(key);
+      results.push(item);
     }
+  };
+
+  const [gResult, nomResult] = await Promise.allSettled([
+    googleKey
+      ? fetch(
+          `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(clean)}&components=country:IN&key=${encodeURIComponent(googleKey)}`
+        ).then((r) => (r.ok ? r.json() : null))
+      : Promise.resolve(null),
+    fetch(
+      `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(clean)}&countrycodes=in&viewbox=${TS_AP_BBOX}&addressdetails=1&namedetails=1&limit=8`
+    ).then((r) => (r.ok ? r.json() : []))
+  ]);
+
+  if (gResult.status === 'fulfilled' && gResult.value?.status === 'OK' && Array.isArray(gResult.value.results)) {
+    gResult.value.results.slice(0, 6).forEach((item, idx) => {
+      const loc = item.geometry?.location;
+      if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lng)) return;
+      const parts = String(item.formatted_address || '').split(',').map((s) => s.trim()).filter(Boolean);
+      const isGenericPrefix = /^(h\.?\s*no|d\.?\s*no|plot|flat|door|shop|building|\d+[-/\d]*)$/i.test(parts[0] || '');
+      const title = isGenericPrefix && parts.length > 1 ? parts.slice(0, 3).join(', ') : (parts[0] || item.formatted_address);
+      pushUnique({
+        id: `gg_${idx}_${item.place_id || idx}`,
+        title,
+        shortLabel: parts.slice(0, 3).join(', ') || title,
+        address: item.formatted_address || title,
+        coords: [Number(loc.lat), Number(loc.lng)]
+      });
+    });
   }
 
-  try {
-    const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(clean + ', India')}&limit=5`;
-    const res = await fetch(nomUrl);
-    if (!res.ok) return [];
-    const items = await res.json();
-    return (items || []).map((item, idx) => {
-      const parts = String(item.display_name || '').split(',').map((s) => s.trim());
-      const title = parts[0] || clean;
-      const shortLabel = parts.slice(0, 2).join(', ') || title;
-      return {
+  if (nomResult.status === 'fulfilled' && Array.isArray(nomResult.value)) {
+    nomResult.value.forEach((item, idx) => {
+      const parts = String(item.display_name || '').split(',').map((s) => s.trim()).filter(Boolean);
+      const buildingOrArea =
+        item.namedetails?.name ||
+        item.address?.building ||
+        item.address?.amenity ||
+        item.address?.shop ||
+        item.address?.office ||
+        item.address?.suburb ||
+        item.address?.neighbourhood ||
+        parts[0] ||
+        clean;
+      const city = item.address?.city || item.address?.town || item.address?.village || item.address?.state_district || parts[1] || '';
+      const shortLabel = city && city.toLowerCase() !== buildingOrArea.toLowerCase() ? `${buildingOrArea}, ${city}` : buildingOrArea;
+      pushUnique({
         id: `nom_${item.place_id || idx}`,
-        title,
+        title: buildingOrArea,
         shortLabel,
         address: item.display_name,
         coords: [Number(item.lat), Number(item.lon)]
-      };
+      });
     });
-  } catch {
-    return [];
   }
+
+  return results.slice(0, 10);
+}
+
+// Backwards-compatible export alias for existing component imports
+export const searchMapboxPlaces = searchPlaces;
+
+const NON_SERVICEABLE_KEYWORDS = [
+  'tamil nadu', 'chennai', 'karnataka', 'bengaluru', 'bangalore',
+  'maharashtra', 'mumbai', 'pune', 'kerala', 'kochi', 'odisha',
+  'chhattisgarh', 'delhi', 'kolkata', 'west bengal', 'gujarat', 'rajasthan'
+];
+const SERVICEABLE_KEYWORDS = [
+  'telangana', 'andhra pradesh', 'hyderabad', 'secunderabad', 'miyapur',
+  'vijayawada', 'guntur', 'visakhapatnam', 'vishakhapatnam', 'vizag',
+  'warangal', 'karimnagar', 'tirupati', 'mahbubnagar', 'nagarkurnool',
+  'khammam', 'nellore', 'rajahmundry', 'kakinada', 'nizamabad', 'kurnool', 'gudur'
+];
+
+export function isServiceableLocation(label = '', address = '', coords = null) {
+  const text = `${label || ''} ${address || ''}`.toLowerCase();
+  if (NON_SERVICEABLE_KEYWORDS.some((k) => text.includes(k))) return false;
+  if (SERVICEABLE_KEYWORDS.some((k) => text.includes(k))) return true;
+  if (Array.isArray(coords) && coords.length >= 2) {
+    const lat = Number(coords[0]);
+    const lng = Number(coords[1]);
+    if (lat >= 13.45 && lat <= 19.95 && lng >= 76.7 && lng <= 84.85) return true;
+  }
+  return false;
+}
+
+// --- Fetch Nearby Landmarks/Places around a given coordinate in TS/AP ---
+export async function fetchNearbyPlaces(lat, lng, areaHint = '') {
+  if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return [];
+  const googleKey = import.meta.env.VITE_GOOGLE_GEOCODING_API_KEY || import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
+  if (googleKey) {
+    try {
+      const res = await fetch(
+        `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${encodeURIComponent(googleKey)}`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const items = (data?.results || []).slice(0, 6).map((item, idx) => {
+          const parts = String(item.formatted_address || '').split(',').map((s) => s.trim()).filter(Boolean);
+          const loc = item.geometry?.location;
+          return {
+            id: `gg_near_${idx}_${item.place_id || idx}`,
+            title: parts[0] || item.formatted_address,
+            shortLabel: parts.slice(0, 2).join(', ') || item.formatted_address,
+            address: item.formatted_address,
+            coords: [Number(loc?.lat || lat), Number(loc?.lng || lng)]
+          };
+        });
+        if (items.length > 0) return items;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  const cleanHint = String(areaHint || '').split(',')[0].trim();
+  if (cleanHint.length >= 2) {
+    const found = await searchPlaces(cleanHint, [Number(lat), Number(lng)]);
+    if (found.length > 0) return found.slice(0, 6);
+  }
+  return [];
 }

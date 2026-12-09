@@ -7,16 +7,22 @@ import { AuthLayoutShell, getDashboardPathForRole } from './AuthShared';
 
 export const ApplicationStatusScreen = () => {
   const navigate = useNavigate();
-  const { authUser, loginWithSession, authToken, logoutSession } = useApp();
+  const { authUser, loginWithSession, authToken, authLoading, logoutSession } = useApp();
   const [checking, setChecking] = useState(false);
 
-  const refreshStatus = async () => {
+  const refreshStatus = async (manual = false) => {
     if (!authToken) return;
     setChecking(true);
-    const res = await authApiRequest('/auth/me', { method: 'GET' });
-    setChecking(false);
-    if (res?.success && res.user) {
-      loginWithSession(authToken, res.user);
+    try {
+      const [res] = await Promise.all([
+        authApiRequest('/auth/me', { method: 'GET' }),
+        manual ? new Promise((resolve) => setTimeout(resolve, 280)) : Promise.resolve()
+      ]);
+      if (res?.success && res.user) {
+        loginWithSession(authToken, res.user);
+      }
+    } finally {
+      setChecking(false);
     }
   };
 
@@ -24,10 +30,15 @@ export const ApplicationStatusScreen = () => {
     refreshStatus();
     const timer = setInterval(refreshStatus, 10000);
     return () => clearInterval(timer);
-  }, []);
+  }, [authToken]);
 
-  if (!authUser) {
-    navigate('/partner', { replace: true });
+  useEffect(() => {
+    if (!authLoading && !authUser) {
+      navigate('/partner', { replace: true });
+    }
+  }, [authLoading, authUser, navigate]);
+
+  if (authLoading || !authUser) {
     return null;
   }
 
@@ -43,7 +54,7 @@ export const ApplicationStatusScreen = () => {
       badge={status.replace('_', ' ').toUpperCase()}
       showBack={false}
     >
-      <div className="space-y-4 text-xs">
+      <div className={`space-y-4 text-xs transition-opacity duration-200 ${checking ? 'opacity-45 animate-pulse' : 'opacity-100'}`}>
         <div className="text-center space-y-2 py-2">
           {isApproved ? (
             <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
@@ -57,22 +68,22 @@ export const ApplicationStatusScreen = () => {
             {isApproved
               ? 'Account Approved & Active!'
               : isDeclined
-              ? 'Application Declined'
-              : isSuspended
-              ? 'Account Suspended'
-              : status === 'under_review'
-              ? 'Application Under Review'
-              : 'Pending Admin Verification'}
+                ? 'Application Declined'
+                : isSuspended
+                  ? 'Account Suspended'
+                  : status === 'under_review'
+                    ? 'Application Under Review'
+                    : 'Pending Admin Verification'}
           </h2>
 
           <p className="text-gray-600 leading-relaxed">
             {isApproved
               ? 'Your documents have been verified by V RIDE Admin. You can now access your operational dashboard.'
               : isDeclined
-              ? 'Your partner application was declined by the V RIDE Admin team. Review the reason below.'
-              : isSuspended
-              ? 'Your partner account has been suspended by Admin. Operational access is disabled.'
-              : 'Your registration details and documents have been submitted to the V RIDE Admin Panel. Dashboard access will unlock automatically once approved.'}
+                ? 'Your partner application was declined by the V RIDE Admin team. Review the reason below.'
+                : isSuspended
+                  ? 'Your partner account has been suspended by Admin. Operational access is disabled.'
+                  : 'Your registration details and documents have been submitted to the V RIDE Admin Panel. Dashboard access will unlock automatically once approved.'}
           </p>
         </div>
 
@@ -90,9 +101,8 @@ export const ApplicationStatusScreen = () => {
           <div className="flex justify-between">
             <span className="text-gray-500 font-semibold">Status</span>
             <span
-              className={`font-black uppercase ${
-                isApproved ? 'text-emerald-700' : isDeclined || isSuspended ? 'text-red-700' : 'text-amber-700'
-              }`}
+              className={`font-black uppercase ${isApproved ? 'text-emerald-700' : isDeclined || isSuspended ? 'text-red-700' : 'text-amber-700'
+                }`}
             >
               {status.replace('_', ' ')}
             </span>
@@ -136,7 +146,7 @@ export const ApplicationStatusScreen = () => {
           ) : (
             <button
               type="button"
-              onClick={refreshStatus}
+              onClick={() => refreshStatus(true)}
               disabled={checking}
               className="w-full py-3 rounded-2xl bg-[#FFD000] hover:bg-yellow-400 text-black font-black flex items-center justify-center gap-2 shadow-sm"
             >

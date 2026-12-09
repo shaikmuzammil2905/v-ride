@@ -11,6 +11,7 @@ import {
   openRazorpayCheckout,
   searchMapboxPlaces
 } from '../../services/api';
+import { validateLocationAgainstBoundary } from '../../utils/boundaryHelper';
 import { getSocket } from '../../services/socket';
 import DrawerMenu from '../common/DrawerMenu';
 import MapComponent from '../common/MapComponent';
@@ -20,15 +21,20 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
     currentUser,
     activeParcel,
     setActiveParcel,
+    activeBoundary,
     selectedLocation,
     selectedAddress,
     selectedCoords,
-    updateLocation
+    updateLocation,
+    notifications,
+    setNotifications
   } = useApp();
   const [showDrawer, setShowDrawer] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
   const [detectingGps, setDetectingGps] = useState(false);
   const [gpsNotice, setGpsNotice] = useState('');
   const [formError, setFormError] = useState('');
+  const [booking, setBooking] = useState(false);
   const [pickupManuallyEdited, setPickupManuallyEdited] = useState(false);
 
   const [pickup, setPickup] = useState(() => selectedAddress || (selectedLocation !== 'Select Location' ? selectedLocation : ''));
@@ -38,16 +44,30 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
   const [pickupSuggestions, setPickupSuggestions] = useState([]);
   const [deliverySuggestions, setDeliverySuggestions] = useState([]);
   const [showMapPicker, setShowMapPicker] = useState(false);
-  const [parcelSize, setParcelSize] = useState('small'); // 'small' | 'medium' | 'large'
-  const [itemType, setItemType] = useState('Documents');
-  const [senderPhone, setSenderPhone] = useState('+91 98765 43210');
-  const [receiverPhone, setReceiverPhone] = useState('+91 99887 65432');
-  const [receiverName, setReceiverName] = useState('Anil Kumar');
-  const [instructions, setInstructions] = useState('Hand over directly to reception, 3rd floor');
-  const [isBooked, setIsBooked] = useState(false);
-  const [pickupOtp, setPickupOtp] = useState('6192');
-  const [deliveryOtp, setDeliveryOtp] = useState('4018');
+  const [parcelSize, setParcelSize] = useState(() => activeParcel?.parcelSize || activeParcel?.package_size || 'small'); // 'small' | 'medium' | 'large'
+  const [itemType, setItemType] = useState(() => activeParcel?.itemType || activeParcel?.package_type || 'Documents');
+  const [senderPhone, setSenderPhone] = useState(() => currentUser?.phone || '');
+  const [receiverPhone, setReceiverPhone] = useState(() => activeParcel?.receiverPhone || activeParcel?.receiver_phone || '');
+  const [receiverName, setReceiverName] = useState(() => activeParcel?.receiverName || activeParcel?.receiver_name || '');
+  const [instructions, setInstructions] = useState('');
+  const [paymentMode, setPaymentMode] = useState(() => (localStorage.getItem('vride_autopay') === '1' ? 'wallet' : 'razorpay'));
+  const [isBooked, setIsBooked] = useState(() => Boolean(activeParcel?.id && !['delivered', 'completed', 'cancelled'].includes(activeParcel.status)));
+  const [pickupOtp, setPickupOtp] = useState(activeParcel?.pickupOtp || activeParcel?.otp || '----');
+  const [deliveryOtp, setDeliveryOtp] = useState(activeParcel?.deliveryOtp || activeParcel?.otp || '----');
   const [estimatedFare, setEstimatedFare] = useState(null);
+  const [cancelledPopup, setCancelledPopup] = useState(false);
+
+  useEffect(() => {
+    if (activeParcel?.id && !['delivered', 'completed', 'cancelled'].includes(activeParcel.status)) {
+      setIsBooked(true);
+      setParcelSize(activeParcel.parcelSize || activeParcel.package_size || 'small');
+      setItemType(activeParcel.itemType || activeParcel.package_type || 'Documents');
+      setReceiverName(activeParcel.receiverName || activeParcel.receiver_name || '');
+      setReceiverPhone(activeParcel.receiverPhone || activeParcel.receiver_phone || '');
+      if (activeParcel.pickupOtp || activeParcel.otp) setPickupOtp(activeParcel.pickupOtp || activeParcel.otp);
+      if (activeParcel.deliveryOtp || activeParcel.otp) setDeliveryOtp(activeParcel.deliveryOtp || activeParcel.otp);
+    }
+  }, [activeParcel?.id, activeParcel?.status]);
 
   useEffect(() => {
     if (!pickupManuallyEdited) {
@@ -68,18 +88,18 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
   };
 
   useEffect(() => {
-    if (!isBooked || !activeParcel?.id || activeParcel.status !== 'searching') return;
+    if (!isBooked || !activeParcel?.id) return;
     const socket = getSocket();
     const onJobStatus = (payload) => {
-      if (payload?.jobType === 'parcel' && payload?.jobId === activeParcel.id && payload?.status === 'accepted') {
+      if (payload?.jobType === 'parcel' && payload?.jobId === activeParcel.id && payload?.status) {
         setActiveParcel((prev) =>
           prev
             ? {
-                ...prev,
-                status: 'accepted',
-                partnerName: payload.rider?.name || 'V RIDE Partner',
-                partnerPhone: payload.rider?.phone || ''
-              }
+              ...prev,
+              status: payload.status,
+              partnerName: payload.rider?.name || prev.partnerName || 'V RIDE Partner',
+              partnerPhone: payload.rider?.phone || prev.partnerPhone || ''
+            }
             : prev
         );
       }
@@ -88,16 +108,25 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
     return () => {
       socket?.off('job:status_update', onJobStatus);
     };
-  }, [isBooked, activeParcel?.id, activeParcel?.status]);
+  }, [isBooked, activeParcel?.id]);
 
   useEffect(() => {
+    if (!delivery.trim()) {
+      setEstimatedFare(null);
+      return;
+    }
     apiRequest('/parcels/estimate', {
       method: 'POST',
-      body: JSON.stringify({ size: parcelSize, distanceKm })
+      body: JSON.stringify({
+        size: parcelSize,
+        distanceKm,
+        pickupCoords,
+        dropCoords: deliveryCoords
+      })
     }).then((res) => {
       if (res?.success && res.fare) setEstimatedFare(res.fare);
     });
-  }, [parcelSize, distanceKm]);
+  }, [delivery, parcelSize, distanceKm, pickupCoords?.[0], pickupCoords?.[1], deliveryCoords?.[0], deliveryCoords?.[1]]);
 
   const handleUseLiveGps = async () => {
     setDetectingGps(true);
@@ -154,59 +183,98 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
       setFormError('Please enter or pick a delivery destination.');
       return;
     }
+    const pCheck = validateLocationAgainstBoundary(pickup, pickupCoords, activeBoundary);
+    if (!pCheck.allowed) {
+      setFormError(pCheck.message || 'Pickup location is outside active service boundaries.');
+      return;
+    }
+    const dCheck = validateLocationAgainstBoundary(delivery, deliveryCoords, activeBoundary);
+    if (!dCheck.allowed) {
+      setFormError(dCheck.message || 'Delivery destination is outside active service boundaries.');
+      return;
+    }
+    if (!receiverName.trim()) {
+      setFormError('Please enter receiver name.');
+      return;
+    }
+    const cleanRecDigits = receiverPhone.replace(/\D/g, '');
+    if (cleanRecDigits.length < 10) {
+      setFormError('Please enter a valid 10-digit receiver mobile number.');
+      return;
+    }
     setFormError('');
     const finalFare = estimatedFare || fareMap[parcelSize];
-    openRazorpayCheckout({
-      amount: finalFare,
-      name: 'V RIDE Parcel',
-      description: `Express Parcel (${parcelSize.toUpperCase()})`,
-      purpose: 'parcel_payment',
-      user: currentUser,
-      onSuccess: async ({ paymentId }) => {
+
+    const dispatchParcel = async (paymentId = null) => {
+      setBooking(true);
+      try {
         const res = await apiRequest('/parcels/book', {
           method: 'POST',
           body: JSON.stringify({
             userId: currentUser?.id || 'usr_srilatha',
-            senderName: currentUser?.name || 'Sri Latha',
-            senderPhone,
-            receiverName,
-            receiverPhone,
+            senderName: currentUser?.name || 'Customer',
+            senderPhone: senderPhone.trim() || currentUser?.phone || '',
+            receiverName: receiverName.trim(),
+            receiverPhone: receiverPhone.trim(),
             pickupAddress: pickup,
             dropAddress: delivery,
+            pickupCoords,
+            dropCoords: deliveryCoords,
             packageSize: parcelSize,
             packageType: itemType,
             distanceKm,
-            paymentMethod: 'UPI'
+            paymentMethod: paymentMode === 'razorpay' ? 'UPI' : paymentMode === 'wallet' ? 'WALLET' : 'Cash'
           })
         });
-        const p = res?.parcel;
-        if (p?.otp) {
+        if (!res?.success || !res?.parcel) {
+          setFormError(res?.message || 'Unable to book parcel. Please verify locations and balance.');
+          return;
+        }
+        const p = res.parcel;
+        if (p.otp) {
           setPickupOtp(p.otp);
           setDeliveryOtp(p.otp);
         }
         const parcelOrder = {
-          id: p?.id || 'pcl_' + Date.now(),
-          pickup: p?.pickup_address || pickup,
-          delivery: p?.drop_address || delivery,
-          parcelSize: p?.package_size || parcelSize,
-          itemType: p?.package_type || itemType,
-          fare: Number(p?.fare || finalFare),
+          id: p.id,
+          pickup: p.pickup_address || pickup,
+          delivery: p.drop_address || delivery,
+          parcelSize: p.package_size || parcelSize,
+          itemType: p.package_type || itemType,
+          fare: Number(p.fare || finalFare),
           paymentId,
           senderPhone,
-          receiverName,
-          receiverPhone,
+          receiverName: receiverName.trim(),
+          receiverPhone: receiverPhone.trim(),
           instructions,
-          pickupOtp: p?.otp || pickupOtp,
-          deliveryOtp: p?.otp || deliveryOtp,
-          partnerName: p?.partner_name || null,
-          partnerPhone: p?.partner_phone || null,
-          status: p?.status || 'searching'
+          pickupOtp: p.otp || pickupOtp,
+          deliveryOtp: p.otp || deliveryOtp,
+          partnerName: p.partner_name || null,
+          partnerPhone: p.partner_phone || null,
+          status: p.status || 'searching'
         };
         setActiveParcel(parcelOrder);
         setIsBooked(true);
-      },
-      onFailure: () => {}
-    });
+      } catch (err) {
+        setFormError(err?.message || 'Unable to book parcel. Please try again.');
+      } finally {
+        setBooking(false);
+      }
+    };
+
+    if (paymentMode === 'razorpay') {
+      openRazorpayCheckout({
+        amount: finalFare,
+        name: 'V RIDE Parcel',
+        description: `Express Parcel (${parcelSize.toUpperCase()})`,
+        purpose: 'parcel_payment',
+        user: currentUser,
+        onSuccess: ({ paymentId }) => dispatchParcel(paymentId),
+        onFailure: (errMsg) => setFormError(errMsg || 'Payment was cancelled or failed.')
+      });
+      return;
+    }
+    dispatchParcel(null);
   };
 
   return (
@@ -232,12 +300,17 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
 
           <button
             type="button"
-            onClick={() => onNavigate && onNavigate('support')}
+            onClick={() => {
+              setShowNotifications(true);
+              setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+            }}
             aria-label="Notifications"
             className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-white transition hover:bg-white/10"
           >
             <Bell className="h-5 w-5" />
-            <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[#FFD400] ring-2 ring-[#11151C]" />
+            {notifications?.some((n) => !n.read) && (
+              <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[#FFD400] ring-2 ring-[#11151C]" />
+            )}
           </button>
         </div>
       </header>
@@ -413,11 +486,10 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
               {/* Small */}
               <button
                 onClick={() => setParcelSize('small')}
-                className={`flex flex-col items-center justify-center p-3 rounded-2xl border transition-all ${
-                  parcelSize === 'small'
-                    ? 'border-black bg-yellow-50 text-black font-extrabold shadow-sm'
-                    : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
-                }`}
+                className={`flex flex-col items-center justify-center p-3 rounded-2xl border transition-all ${parcelSize === 'small'
+                  ? 'border-black bg-yellow-50 text-black font-extrabold shadow-sm'
+                  : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
+                  }`}
               >
                 <Package className="w-5 h-5 mb-1" />
                 <span className="text-xs font-bold">Small</span>
@@ -427,11 +499,10 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
               {/* Medium */}
               <button
                 onClick={() => setParcelSize('medium')}
-                className={`flex flex-col items-center justify-center p-3 rounded-2xl border transition-all ${
-                  parcelSize === 'medium'
-                    ? 'border-black bg-yellow-50 text-black font-extrabold shadow-sm'
-                    : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
-                }`}
+                className={`flex flex-col items-center justify-center p-3 rounded-2xl border transition-all ${parcelSize === 'medium'
+                  ? 'border-black bg-yellow-50 text-black font-extrabold shadow-sm'
+                  : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
+                  }`}
               >
                 <Package className="w-5 h-5 mb-1" />
                 <span className="text-xs font-bold">Medium</span>
@@ -441,11 +512,10 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
               {/* Large */}
               <button
                 onClick={() => setParcelSize('large')}
-                className={`flex flex-col items-center justify-center p-3 rounded-2xl border transition-all ${
-                  parcelSize === 'large'
-                    ? 'border-black bg-yellow-50 text-black font-extrabold shadow-sm'
-                    : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
-                }`}
+                className={`flex flex-col items-center justify-center p-3 rounded-2xl border transition-all ${parcelSize === 'large'
+                  ? 'border-black bg-yellow-50 text-black font-extrabold shadow-sm'
+                  : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
+                  }`}
               >
                 <Package className="w-5 h-5 mb-1" />
                 <span className="text-xs font-bold">Large</span>
@@ -497,20 +567,69 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
             </div>
           </div>
 
-          {/* Fare Summary */}
-          <div className="p-3 bg-gray-50 rounded-xl flex items-center justify-between text-xs">
-            <span className="font-semibold text-gray-600">
-              Delivery Fare ({distanceKm} km)
-            </span>
-            <span className="font-black text-gray-900 text-sm">₹{estimatedFare || fareMap[parcelSize]}</span>
-          </div>
+          {/* Fare Summary Breakdown */}
+          {!delivery.trim() ? (
+            <div className="p-3.5 bg-gray-50 rounded-2xl border border-gray-200/70 text-center text-xs font-semibold text-gray-500">
+              Enter a delivery location above to calculate distance &amp; fare.
+            </div>
+          ) : (() => {
+            const totalFare = Number(estimatedFare || fareMap[parcelSize] || 0);
+            const gstAmt = Math.round(totalFare * 0.05);
+            const platformFee = Math.round(totalFare * 0.05);
+            const baseDelivery = Math.max(0, totalFare - gstAmt - platformFee);
+            return (
+              <div className="p-3.5 bg-gray-50 rounded-2xl border border-gray-200/70 space-y-1.5 text-xs">
+                <div className="flex justify-between text-gray-600">
+                  <span>Base &amp; Distance Fare ({distanceKm} km)</span>
+                  <span className="font-semibold text-gray-800">₹{baseDelivery.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-gray-600">
+                  <span>Platform &amp; Handling Fee</span>
+                  <span className="font-semibold text-gray-800">₹{platformFee.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-gray-600">
+                  <span>GST (5%)</span>
+                  <span className="font-semibold text-gray-800">₹{gstAmt.toFixed(2)}</span>
+                </div>
+                <div className="pt-1.5 mt-1 border-t border-gray-200 flex items-center justify-between">
+                  <span className="font-extrabold text-gray-900">Total Amount</span>
+                  <span className="font-black text-gray-900 text-sm">₹{totalFare.toFixed(2)}</span>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Continue Button matching reference screenshot */}
+          <div className="grid grid-cols-3 gap-1.5 text-xs pb-1">
+            {[
+              { id: 'razorpay', label: '💳 Online' },
+              { id: 'wallet', label: `👛 Wallet (₹${currentUser?.walletBalance ?? 0})` },
+              { id: 'cash', label: '💵 Cash' }
+            ].map((pm) => (
+              <button
+                key={pm.id}
+                type="button"
+                onClick={() => setPaymentMode(pm.id)}
+                className={`py-2 px-2 rounded-xl border font-black ${paymentMode === pm.id ? 'bg-yellow-50 border-[#FFD600] text-black' : 'bg-white border-gray-200 text-gray-600'}`}
+              >
+                {pm.label}
+              </button>
+            ))}
+          </div>
+
+          {formError && (
+            <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
+              {formError}
+            </div>
+          )}
+
           <button
+            type="button"
+            disabled={booking}
             onClick={handleContinue}
-            className="w-full py-3.5 rounded-2xl bg-vride-yellow text-black font-extrabold text-sm shadow-yellow-glow hover:bg-yellow-400 transition active:scale-98"
+            className="w-full py-3.5 rounded-2xl bg-vride-yellow text-black font-extrabold text-sm shadow-yellow-glow hover:bg-yellow-400 transition active:scale-98 disabled:opacity-60 cursor-pointer"
           >
-            Continue
+            {booking ? 'Booking Parcel...' : 'Continue'}
           </button>
         </div>
       ) : (
@@ -521,12 +640,22 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
               <CheckCircle2 className="w-6 h-6" />
             </div>
             <h3 className="font-extrabold text-base text-gray-900">
-              {activeParcel?.status === 'searching' ? 'Finding Nearby Delivery Partner...' : 'Parcel Pickup Scheduled!'}
+              {activeParcel?.status === 'searching'
+                ? 'Finding Nearby Delivery Partner...'
+                : ['completed', 'delivered'].includes(activeParcel?.status)
+                  ? 'Parcel Delivered Successfully!'
+                  : activeParcel?.status === 'in_progress' || activeParcel?.status === 'in_transit'
+                    ? 'Parcel Out for Delivery!'
+                    : 'Parcel Pickup Scheduled!'}
             </h3>
             <p className="text-xs text-gray-600">
               {activeParcel?.status === 'searching'
                 ? 'Your parcel request has been sent to nearby online riders. Waiting for acceptance...'
-                : `Partner ${activeParcel?.partnerName || 'V RIDE Partner'} has been assigned and is heading to your pickup location.`}
+                : ['completed', 'delivered'].includes(activeParcel?.status)
+                  ? `Your parcel has been delivered safely by ${activeParcel?.partnerName || 'V RIDE Partner'}.`
+                  : activeParcel?.status === 'in_progress' || activeParcel?.status === 'in_transit'
+                    ? `Partner ${activeParcel?.partnerName || 'V RIDE Partner'} is on the way to deliver your parcel.`
+                    : `Partner ${activeParcel?.partnerName || 'V RIDE Partner'} has been assigned and is heading to your pickup location.`}
             </p>
           </div>
 
@@ -542,30 +671,120 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
             </div>
           </div>
 
-          <div className="bg-gray-50 p-3.5 rounded-2xl text-xs space-y-1.5">
-            <div className="flex justify-between font-bold">
-              <span>Estimated Fare:</span>
-              <span>₹{fareMap[parcelSize]}</span>
+          {(() => {
+            const totalFare = Number(activeParcel?.fare ?? estimatedFare ?? fareMap[parcelSize] ?? 0);
+            const gstAmt = Math.round(totalFare * 0.05);
+            const platformFee = Math.round(totalFare * 0.05);
+            const baseDelivery = Math.max(0, totalFare - gstAmt - platformFee);
+            return (
+              <div className="bg-gray-50 p-3.5 rounded-2xl border border-gray-200/70 text-xs space-y-1.5">
+                <div className="flex justify-between text-gray-600">
+                  <span>Base &amp; Distance Fare ({activeParcel?.distance_km || distanceKm} km)</span>
+                  <span className="font-semibold text-gray-800">₹{baseDelivery.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-gray-600">
+                  <span>Platform &amp; Handling Fee</span>
+                  <span className="font-semibold text-gray-800">₹{platformFee.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-gray-600">
+                  <span>GST (5%)</span>
+                  <span className="font-semibold text-gray-800">₹{gstAmt.toFixed(2)}</span>
+                </div>
+                <div className="pt-1.5 border-t border-gray-200 flex justify-between font-extrabold text-gray-900">
+                  <span>Total Amount:</span>
+                  <span>₹{totalFare.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-gray-500 pt-1">
+                  <span>Category:</span>
+                  <span className="capitalize">{parcelSize} ({itemType})</span>
+                </div>
+                <div className="flex justify-between text-gray-500">
+                  <span>Receiver:</span>
+                  <span>{receiverName} ({receiverPhone})</span>
+                </div>
+              </div>
+            );
+          })()}
+
+          <div className="flex gap-2">
+            {!['completed', 'delivered', 'cancelled'].includes(activeParcel?.status) && (
+              <button
+                type="button"
+                onClick={async () => {
+                  if (activeParcel?.id) {
+                    await apiRequest(`/parcels/${activeParcel.id}/status`, {
+                      method: 'PUT',
+                      body: JSON.stringify({ status: 'cancelled' })
+                    });
+                  }
+                  setActiveParcel(null);
+                  setIsBooked(false);
+                  setCancelledPopup(true);
+                }}
+                className="flex-1 py-3 rounded-2xl bg-red-50 text-red-700 border border-red-200 font-bold text-xs cursor-pointer"
+              >
+                Cancel Parcel
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setIsBooked(false);
+                onNavigate('home');
+              }}
+              className="flex-1 py-3 rounded-2xl bg-black text-white font-bold text-xs"
+            >
+              Back to Home
+            </button>
+          </div>
+        </div>
+      )}
+
+      {cancelledPopup && (
+        <div className="fixed inset-0 z-[1100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-white rounded-3xl max-w-xs w-full p-5 space-y-3 text-center shadow-2xl">
+            <div className="w-12 h-12 rounded-full bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-6 h-6" />
             </div>
-            <div className="flex justify-between text-gray-500">
-              <span>Category:</span>
-              <span className="capitalize">{parcelSize} ({itemType})</span>
+            <h3 className="font-black text-base text-gray-900">Parcel Cancelled Successfully</h3>
+            <p className="text-xs text-gray-500">Your parcel booking has been cancelled.</p>
+            <button
+              type="button"
+              onClick={() => setCancelledPopup(false)}
+              className="w-full py-2.5 rounded-xl bg-[#FFD400] hover:bg-yellow-400 text-black font-black text-xs cursor-pointer"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showNotifications && (
+        <div
+          onClick={() => setShowNotifications(false)}
+          className="fixed inset-0 z-[1100] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div onClick={(e) => e.stopPropagation()} className="bg-white w-full max-w-sm rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <h3 className="font-bold text-base text-gray-900 flex items-center gap-2"><Bell className="w-4 h-4 text-[#FFD400]" />Notifications</h3>
+              <button onClick={() => setShowNotifications(false)} className="w-7 h-7 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 font-bold text-xs">✕</button>
             </div>
-            <div className="flex justify-between text-gray-500">
-              <span>Receiver:</span>
-              <span>{receiverName} ({receiverPhone})</span>
+            <div className="mt-3 space-y-2.5 max-h-72 overflow-y-auto">
+              {(!notifications || notifications.length === 0) ? (
+                <p className="py-6 text-xs text-gray-400 text-center font-medium">No notifications yet.</p>
+              ) : (
+                notifications.map((n) => (
+                  <div key={n.id} className="p-3 rounded-xl bg-gray-50 border border-gray-100 text-xs">
+                    <div className="flex items-center justify-between">
+                      <h4 className="font-bold text-gray-900">{n.title}</h4>
+                      <span className="text-[10px] text-gray-400">{n.time}</span>
+                    </div>
+                    <p className="text-gray-600 mt-1 leading-snug">{n.desc}</p>
+                  </div>
+                ))
+              )}
             </div>
           </div>
-
-          <button
-            onClick={() => {
-              setIsBooked(false);
-              onNavigate('home');
-            }}
-            className="w-full py-3 rounded-2xl bg-black text-white font-bold text-xs"
-          >
-            Back to Home
-          </button>
         </div>
       )}
     </div>

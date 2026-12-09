@@ -446,6 +446,9 @@ CREATE TABLE IF NOT EXISTS onboarding_applications (
 
 ALTER TABLE onboarding_applications ADD COLUMN IF NOT EXISTS admin_id TEXT;
 ALTER TABLE onboarding_applications ADD COLUMN IF NOT EXISTS verification_history JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS admin_reply TEXT;
+ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS attachment_url TEXT;
 
 CREATE TABLE IF NOT EXISTS rider_tracking_history (
   id TEXT PRIMARY KEY,
@@ -483,6 +486,24 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value JSONB NOT NULL DEFAULT '{}'::jsonb,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS ride_boundaries (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT 'Default Service Boundary',
+  mode TEXT NOT NULL DEFAULT 'multiple_states',
+  states JSONB NOT NULL DEFAULT '["Telangana","Andhra Pradesh"]'::jsonb,
+  cities JSONB NOT NULL DEFAULT '[]'::jsonb,
+  onboarding_same_as_service BOOLEAN NOT NULL DEFAULT TRUE,
+  onboarding_zones JSONB NOT NULL DEFAULT '[]'::jsonb,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE ride_boundaries ADD COLUMN IF NOT EXISTS onboarding_same_as_service BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE ride_boundaries ADD COLUMN IF NOT EXISTS onboarding_zones JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 -- Indexes for common queries
 CREATE INDEX IF NOT EXISTS idx_auth_accounts_email ON auth_accounts (LOWER(email));

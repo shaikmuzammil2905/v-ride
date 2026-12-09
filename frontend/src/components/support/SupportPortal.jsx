@@ -25,11 +25,23 @@ export const SupportPortal = () => {
   ]);
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
 
-  const loadTickets = async () => {
-    const res = await apiRequest('/support/tickets');
-    if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
-      setTickets(res.data);
+  const loadTickets = async (manual = false) => {
+    if (manual) {
+      if (refreshing) return;
+      setRefreshing(true);
+    }
+    try {
+      const [res] = await Promise.all([
+        apiRequest('/support/tickets'),
+        manual ? new Promise((resolve) => setTimeout(resolve, 280)) : Promise.resolve()
+      ]);
+      if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
+        setTickets(res.data);
+      }
+    } finally {
+      if (manual) setRefreshing(false);
     }
   };
 
@@ -72,15 +84,17 @@ export const SupportPortal = () => {
           </div>
         </div>
         <button
-          onClick={loadTickets}
-          className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold flex items-center gap-1.5"
+          type="button"
+          onClick={() => loadTickets(true)}
+          disabled={refreshing}
+          className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-60 text-xs font-bold flex items-center gap-1.5 transition"
         >
-          <RefreshCw className="w-3.5 h-3.5 text-[#FFD600]" />
-          <span>Refresh</span>
+          <RefreshCw className={`w-3.5 h-3.5 text-[#FFD600] ${refreshing ? 'animate-spin' : ''}`} />
+          <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
         </button>
       </div>
 
-      <div className="max-w-4xl w-full mx-auto p-4 md:p-6 space-y-4">
+      <div className={`max-w-4xl w-full mx-auto p-4 md:p-6 space-y-4 transition-opacity duration-200 ${refreshing ? 'opacity-40 animate-pulse pointer-events-none' : 'opacity-100'}`}>
         <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-gray-200 shadow-xs">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />

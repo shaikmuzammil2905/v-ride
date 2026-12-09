@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Plus, Trash2, Star, MessageSquare, Flag, CheckCircle2,
   Clock, FileText, Download, ShieldCheck, Send, Users, Tag
@@ -106,9 +106,8 @@ export const VendorStaffView = ({ restaurantId, staffList, setStaffList, showToa
                 <button
                   type="button"
                   onClick={() => handleToggle(s)}
-                  className={`px-2.5 py-1 rounded-full text-[10px] font-black ${
-                    s.active !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-600'
-                  }`}
+                  className={`px-2.5 py-1 rounded-full text-[10px] font-black ${s.active !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-600'
+                    }`}
                 >
                   {s.active !== false ? 'Active' : 'Inactive'}
                 </button>
@@ -152,6 +151,10 @@ export const VendorOffersView = ({ restaurantId, offersList, setOffersList, show
       })
     });
     setSaving(false);
+    if (res && !res.success) {
+      showToast(res.message || 'Failed to create offer');
+      return;
+    }
     const created = res?.data || {
       id: 'off_' + Date.now(),
       title: title.trim(),
@@ -159,12 +162,12 @@ export const VendorOffersView = ({ restaurantId, offersList, setOffersList, show
       discountPercent: Number(discountPercent),
       minOrder: Number(minOrder),
       validUntil,
-      status: 'pending_approval',
-      active: false
+      status: 'active',
+      active: true
     };
     setOffersList((p) => [created, ...p]);
     setTitle('');
-    showToast('Offer submitted — Pending Admin Approval');
+    showToast('Offer published and active!');
   };
 
   return (
@@ -223,7 +226,7 @@ export const VendorOffersView = ({ restaurantId, offersList, setOffersList, show
             disabled={saving}
             className="w-full py-2.5 rounded-xl bg-[#FFD000] text-black font-black text-xs shadow-xs"
           >
-            {saving ? 'Submitting...' : 'Submit Offer for Approval'}
+            {saving ? 'Publishing...' : 'Publish Offer'}
           </button>
         </form>
       </div>
@@ -235,18 +238,29 @@ export const VendorOffersView = ({ restaurantId, offersList, setOffersList, show
             <div className="min-w-0">
               <span className="font-black text-gray-900 block truncate">{o.title}</span>
               <span className="text-[11px] text-gray-600">
-                {o.type || 'Restaurant Offer'} · Min ₹{o.minOrder || 199}
+                {o.type || 'Restaurant Offer'} · Min ₹{o.minOrder ?? o.min_order ?? 199}
+                {(o.discountPercent ?? o.discount_percent) ? ` · ${o.discountPercent ?? o.discount_percent}% OFF` : ''}
               </span>
             </div>
-            <span
-              className={`px-2.5 py-1 rounded-full text-[10px] font-black shrink-0 ${
-                o.status === 'pending_approval'
-                  ? 'bg-amber-100 text-amber-800'
-                  : 'bg-emerald-100 text-emerald-700'
-              }`}
+            <button
+              type="button"
+              onClick={async () => {
+                const nextActive = !(o.active !== false && o.status !== 'paused');
+                const res = await apiRequest(`/vendor/${restaurantId}/offers/${o.id}`, {
+                  method: 'PUT',
+                  body: JSON.stringify({ active: nextActive, status: nextActive ? 'active' : 'paused' })
+                });
+                if (res && !res.success) return showToast(res.message || 'Failed to update offer');
+                setOffersList((p) => p.map((x) => (x.id === o.id ? { ...x, active: nextActive, status: nextActive ? 'active' : 'paused' } : x)));
+                showToast(nextActive ? 'Offer activated' : 'Offer paused');
+              }}
+              className={`px-2.5 py-1 rounded-full text-[10px] font-black shrink-0 cursor-pointer ${o.active !== false && o.status !== 'paused'
+                  ? 'bg-emerald-100 text-emerald-700'
+                  : 'bg-gray-200 text-gray-600'
+                }`}
             >
-              {o.status === 'pending_approval' ? 'Pending Admin Approval' : 'Active'}
-            </span>
+              {o.active !== false && o.status !== 'paused' ? 'Active' : 'Paused'}
+            </button>
           </div>
         ))}
       </div>
@@ -260,30 +274,42 @@ export const VendorReviewsView = ({ restaurantId, reviewsList, setReviewsList, s
   const handleReply = async (reviewId) => {
     const reply = (replyDrafts[reviewId] || '').trim();
     if (!reply) return;
-    await apiRequest(`/vendor/${restaurantId}/reviews/${reviewId}/reply`, {
+    const res = await apiRequest(`/vendor/${restaurantId}/reviews/${reviewId}/reply`, {
       method: 'POST',
       body: JSON.stringify({ reply })
     });
+    if (res && !res.success) {
+      showToast(res.message || 'Failed to post reply');
+      return;
+    }
     setReviewsList((p) => p.map((r) => (r.id === reviewId ? { ...r, reply } : r)));
     setReplyDrafts((p) => ({ ...p, [reviewId]: '' }));
     showToast('Reply posted');
   };
 
   const handleReport = async (reviewId) => {
-    await apiRequest(`/vendor/${restaurantId}/reviews/${reviewId}/report`, {
+    const res = await apiRequest(`/vendor/${restaurantId}/reviews/${reviewId}/report`, {
       method: 'POST',
       body: JSON.stringify({ reason: 'Flagged by restaurant' })
     });
+    if (res && !res.success) {
+      showToast(res.message || 'Failed to report review');
+      return;
+    }
     setReviewsList((p) => p.map((r) => (r.id === reviewId ? { ...r, reported: true } : r)));
     showToast('Review reported to moderation');
   };
+
+  const overallRating = reviewsList.length > 0
+    ? (reviewsList.reduce((s, r) => s + Number(r.rating || 5), 0) / reviewsList.length).toFixed(1)
+    : '0.0';
 
   return (
     <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3">
       <div className="flex items-center justify-between">
         <h3 className="font-black text-sm">Customer Ratings & Reviews</h3>
         <span className="text-xs font-black bg-yellow-100 text-yellow-900 px-2.5 py-1 rounded-full flex items-center gap-1">
-          <Star className="w-3.5 h-3.5 fill-yellow-500 text-yellow-500" /> 4.6 Overall
+          <Star className="w-3.5 h-3.5 fill-yellow-500 text-yellow-500" /> {overallRating} Overall
         </span>
       </div>
 
@@ -335,32 +361,61 @@ export const VendorSupportView = ({ restaurant, showToast }) => {
   const [orderId, setOrderId] = useState('');
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
-  const [tickets, setTickets] = useState([
-    { id: 'TKT-401', category: 'Settlement Issue', subject: 'Weekly payout confirmation', status: 'Resolved', date: '25 Nov 2026' }
-  ]);
+  const [tickets, setTickets] = useState([]);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    apiRequest('/support/tickets').then((res) => {
+      if (res?.success && Array.isArray(res.data)) {
+        const mine = res.data.filter(
+          (t) =>
+            t.user_id === restaurant?.id ||
+            t.userId === restaurant?.id ||
+            (t.role === 'vendor' && (!t.user_name || t.user_name === restaurant?.name))
+        );
+        setTickets(
+          mine.map((t) => ({
+            id: t.id,
+            category: t.category || 'General',
+            subject: t.subject,
+            status: t.status || 'open',
+            date: t.created_at
+              ? new Date(t.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+              : 'Recent'
+          }))
+        );
+      }
+    });
+  }, [restaurant?.id, restaurant?.name]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!subject.trim() || !message.trim()) return;
     setSubmitting(true);
-    await apiRequest('/support/ticket', {
+    const res = await apiRequest('/support/ticket', {
       method: 'POST',
       body: JSON.stringify({
-        userName: restaurant.name,
+        userId: restaurant?.id,
+        userName: restaurant?.name,
+        role: 'vendor',
         category,
-        orderId,
+        orderId: orderId.trim() || undefined,
         subject: subject.trim(),
         message: message.trim()
       })
     });
     setSubmitting(false);
+    if (res && !res.success) {
+      showToast(res.message || 'Failed to submit support ticket');
+      return;
+    }
+    const createdRaw = res?.ticket || res?.data;
     setTickets((p) => [
       {
-        id: 'TKT-' + Math.floor(500 + Math.random() * 400),
-        category,
-        subject: subject.trim(),
-        status: 'Open',
+        id: createdRaw?.id || 'tkt_' + Date.now(),
+        category: createdRaw?.category || category,
+        subject: createdRaw?.subject || subject.trim(),
+        status: createdRaw?.status || 'open',
         date: 'Just now'
       },
       ...p
@@ -425,19 +480,22 @@ export const VendorSupportView = ({ restaurant, showToast }) => {
 
       <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-2.5">
         <h3 className="font-black text-sm">Recent Tickets</h3>
-        {tickets.map((t) => (
-          <div key={t.id} className="p-3 rounded-xl bg-gray-50 border border-gray-200 flex justify-between items-center">
-            <div>
-              <span className="font-black block">{t.subject}</span>
-              <span className="text-[11px] text-gray-500">{t.id} · {t.category} · {t.date}</span>
+        {tickets.length === 0 ? (
+          <p className="text-xs text-gray-500 py-3 text-center">No support tickets submitted yet.</p>
+        ) : (
+          tickets.map((t) => (
+            <div key={t.id} className="p-3 rounded-xl bg-gray-50 border border-gray-200 flex justify-between items-center">
+              <div>
+                <span className="font-black block">{t.subject}</span>
+                <span className="text-[11px] text-gray-500">{t.id} · {t.category} · {t.date}</span>
+              </div>
+              <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${String(t.status).toLowerCase() === 'resolved' ? 'bg-emerald-100 text-emerald-700' : 'bg-yellow-100 text-yellow-800'
+                }`}>
+                {t.status}
+              </span>
             </div>
-            <span className={`px-2.5 py-1 rounded-full text-[10px] font-black ${
-              t.status === 'Resolved' ? 'bg-emerald-100 text-emerald-700' : 'bg-yellow-100 text-yellow-800'
-            }`}>
-              {t.status}
-            </span>
-          </div>
-        ))}
+          ))
+        )}
       </div>
     </div>
   );

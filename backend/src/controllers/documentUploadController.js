@@ -1,5 +1,7 @@
+import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
 import { query } from '../config/db.js';
+import { getJwtSecret } from './authSystemController.js';
 import { readS3Store, writeS3Store } from '../config/s3Store.js';
 import {
   createPresignedPutUrl,
@@ -320,9 +322,47 @@ export const documentUploadController = {
   removeDocument: async (req, res) => {
     try {
       const { docId } = req.params;
+      if (!req.dbReady) {
+        const store = await readS3Store();
+        const doc = store.applicationDocuments.find((d) => d.id === docId);
+        if (!doc) return res.status(404).json({ success: false, message: 'Document not found.' });
+        const submitted = store.onboardingApplications.some(
+          (a) => a.applicationId === doc.applicationId || a.id === doc.applicationId
+        );
+        if (submitted && !req.headers.authorization) {
+          return res.status(401).json({ success: false, message: 'Authentication required to delete submitted documents.' });
+        }
+        try { await deleteS3Object(doc.s3Key); } catch {}
+        store.applicationDocuments = store.applicationDocuments.filter((d) => d.id !== docId);
+        await writeS3Store(store);
+        return res.json({ success: true, id: docId });
+      }
+
       const { rows } = await query('SELECT * FROM application_documents WHERE id = $1 LIMIT 1', [docId]);
       const doc = rows[0];
       if (!doc) return res.status(404).json({ success: false, message: 'Document not found.' });
+
+      const isDraft = String(doc.application_id || '').startsWith('draft_') || String(doc.application_id || '').startsWith('APP_');
+      const { rows: appRows } = await query(
+        'SELECT id FROM onboarding_applications WHERE id = $1 OR target_id = $1 LIMIT 1',
+        [doc.application_id]
+      );
+      const isSubmitted = appRows.length > 0;
+      if ((isSubmitted || !isDraft)) {
+        const header = req.headers.authorization || '';
+        const token = header.startsWith('Bearer ') ? header.slice(7).trim() : null;
+        if (!token) {
+          return res.status(401).json({ success: false, message: 'Authentication required to delete submitted documents.' });
+        }
+        try {
+          const decoded = jwt.verify(token, getJwtSecret());
+          if (!['admin', 'super_admin'].includes(decoded.role)) {
+            return res.status(403).json({ success: false, message: 'Only administrators may delete submitted documents.' });
+          }
+        } catch {
+          return res.status(401).json({ success: false, message: 'Invalid or expired authentication token.' });
+        }
+      }
 
       try {
         await deleteS3Object(doc.s3_key);

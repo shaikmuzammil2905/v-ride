@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Lock, ShieldCheck, Eye, EyeOff, ArrowRight } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { authApiRequest } from '../../services/api';
-import { AuthLayoutShell, ForgotPasswordModal, getDashboardPathForRole } from './AuthShared';
+import { AuthLayoutShell, ForgotPasswordModal, GoogleSignInButton, getDashboardPathForRole } from './AuthShared';
 
 export const AdminLoginPage = () => {
   const navigate = useNavigate();
@@ -108,6 +108,17 @@ export const AdminLoginPage = () => {
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </form>
+
+      <div className="mt-3">
+        <GoogleSignInButton
+          loginPortal="admin"
+          onError={setError}
+          onAuthSuccess={(res) => {
+            loginWithSession(res.token, res.user);
+            navigate(getDashboardPathForRole(res.user.role));
+          }}
+        />
+      </div>
 
       <ForgotPasswordModal
         isOpen={showForgot}

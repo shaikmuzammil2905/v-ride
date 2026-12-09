@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Lock, Eye, EyeOff, ArrowRight, Bike, Store, UserPlus } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { authApiRequest } from '../../services/api';
-import { AuthLayoutShell, ForgotPasswordModal, getDashboardPathForRole } from './AuthShared';
+import { AuthLayoutShell, ForgotPasswordModal, GoogleSignInButton, getDashboardPathForRole } from './AuthShared';
 import PartnerOnboarding from './PartnerOnboarding';
 
 /**
@@ -152,6 +152,17 @@ export const PartnerLoginPage = () => {
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </form>
+
+            <div className="mt-3">
+              <GoogleSignInButton
+                loginPortal="partner"
+                onError={setError}
+                onAuthSuccess={(res) => {
+                  loginWithSession(res.token, res.user);
+                  navigate(getDashboardPathForRole(res.user.role));
+                }}
+              />
+            </div>
           </>
         )}
       </div>

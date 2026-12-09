@@ -5,45 +5,81 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { apiRequest, openRazorpayCheckout } from '../../services/api';
+import { validateLocationAgainstBoundary } from '../../utils/boundaryHelper';
 
-export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNavigateToTrack }) => {
+export const RestaurantDetail = ({ restaurantId = 'rest_paradise', autoOpenCart = false, onClearAutoOpenCart, onBack, onNavigateToTrack }) => {
   const {
     cartItems,
     addToCart,
     removeFromCart,
     cartCount,
     cartSubtotal,
+    cartRestaurantId,
+    cartRestaurantName,
     clearCart,
     setActiveFoodOrder,
     currentUser,
+    setCurrentUser,
+    activeBoundary,
+    deductFromWallet,
     selectedLocation,
-    selectedAddress
+    selectedAddress,
+    selectedCoords
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState('Recommended');
-  const [isFavorite, setIsFavorite] = useState(false);
+  const [activeTab, setActiveTab] = useState('All');
+  const [showMenuSearch, setShowMenuSearch] = useState(false);
+  const [menuSearch, setMenuSearch] = useState('');
+  const [isFavorite, setIsFavorite] = useState(() => {
+    try {
+      const favs = JSON.parse(localStorage.getItem('vride_fav_restaurants') || '[]');
+      return Array.isArray(favs) && favs.includes(restaurantId);
+    } catch {
+      return false;
+    }
+  });
   const [showCartModal, setShowCartModal] = useState(false);
   const [deliveryAddress, setDeliveryAddress] = useState(() => selectedAddress || selectedLocation || '');
-  const [couponCode, setCouponCode] = useState('VRIDE20');
-  const [couponApplied, setCouponApplied] = useState(true);
-  const [paymentMethod, setPaymentMethod] = useState('upi');
+  const [couponCode, setCouponCode] = useState('');
+  const [couponApplied, setCouponApplied] = useState(false);
+  const [dbCoupons, setDbCoupons] = useState([]);
+  const [vendorOffers, setVendorOffers] = useState([]);
+  const [couponError, setCouponError] = useState('');
+  const [checkoutError, setCheckoutError] = useState('');
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState(() => (localStorage.getItem('vride_autopay') === '1' ? 'wallet' : 'upi'));
 
   const [restaurantInfo, setRestaurantInfo] = useState({
     id: restaurantId,
-    name: 'Paradise Biryani',
+    name: 'Restaurant',
     rating: 4.4,
-    reviewsCount: '12.5k+',
-    cuisines: ['Biryani', 'Indian', 'Hyderabadi'],
+    reviewsCount: '0',
+    cuisines: ['Indian'],
+    deliveryTime: '30–40 min',
     deliveryFee: 40,
+    minOrder: 150,
+    categories: ['All'],
     bannerImage: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=800&auto=format&fit=crop&q=80'
   });
 
   const [menuItems, setMenuItems] = useState([]);
+  const [loadingMenu, setLoadingMenu] = useState(true);
+
+  useEffect(() => {
+    if (autoOpenCart) {
+      setShowCartModal(true);
+      onClearAutoOpenCart?.();
+    }
+  }, [autoOpenCart, onClearAutoOpenCart]);
 
   useEffect(() => {
     const id = restaurantId || 'rest_paradise';
+    setLoadingMenu(true);
+    setActiveTab('All');
     apiRequest(`/food/restaurants/${id}`).then((res) => {
+      setLoadingMenu(false);
       if (res?.success && res.restaurant) {
+        if (Array.isArray(res.offers)) setVendorOffers(res.offers);
         const r = res.restaurant;
         setRestaurantInfo({
           id: r.id,
@@ -51,7 +87,10 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
           rating: Number(r.rating || 4.4),
           reviewsCount: r.reviews_count || '0',
           cuisines: Array.isArray(r.cuisines) && r.cuisines.length ? r.cuisines : [r.cuisine || 'Indian'],
-          deliveryFee: Number(r.delivery_fee || 40),
+          deliveryTime: r.delivery_time || '30–40 min',
+          deliveryFee: Number(r.delivery_fee ?? 40),
+          minOrder: Number(r.min_order ?? 150),
+          categories: Array.isArray(r.categories) && r.categories.length ? r.categories : ['Recommended'],
           bannerImage: r.banner_image || r.image || 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=800&auto=format&fit=crop&q=80'
         });
         if (Array.isArray(res.menu)) {
@@ -67,6 +106,8 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
               image: m.image || 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=300&auto=format&fit=crop&q=80'
             }))
           );
+        } else {
+          setMenuItems([]);
         }
       }
     });
@@ -76,23 +117,117 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
     setDeliveryAddress(selectedAddress || selectedLocation || '');
   }, [selectedAddress, selectedLocation]);
 
+  useEffect(() => {
+    apiRequest('/cms/coupons').then((res) => {
+      if (res?.success && Array.isArray(res.coupons)) setDbCoupons(res.coupons);
+    });
+  }, []);
+
   // Bill computations
-  const deliveryFee = 40;
+  const deliveryFee = cartItems.length > 0 ? Number(restaurantInfo.deliveryFee ?? 40) : 0;
   const tax = Math.round(cartSubtotal * 0.05);
-  const discount = couponApplied && couponCode === 'VRIDE20' ? Math.min(100, Math.round(cartSubtotal * 0.20)) : 0;
+  const cleanCoupon = couponCode.trim().toUpperCase();
+  const matchedDbCoupon = dbCoupons.find((c) => String(c.code || '').toUpperCase() === cleanCoupon);
+  const manualDiscount = !couponApplied
+    ? 0
+    : matchedDbCoupon
+      ? cartSubtotal >= Number(matchedDbCoupon.min_order || 0)
+        ? matchedDbCoupon.discount_type === 'percent'
+          ? Math.min(Number(matchedDbCoupon.max_discount || 9999), Math.round(cartSubtotal * (Number(matchedDbCoupon.discount_value || 0) / 100)))
+          : Math.min(cartSubtotal, Number(matchedDbCoupon.discount_value || 0))
+        : 0
+      : cleanCoupon === 'VRIDE20' && cartSubtotal >= 199
+        ? Math.min(100, Math.round(cartSubtotal * 0.2))
+        : cleanCoupon === 'FIRST50' && cartSubtotal >= 150
+          ? 50
+          : 0;
+  const activeVendorOffer = vendorOffers
+    .filter((o) => o.active !== false && cartSubtotal >= Number(o.min_order ?? o.minOrder ?? 0))
+    .sort((a, b) => Number(b.discount_percent ?? b.discountPercent ?? 0) - Number(a.discount_percent ?? a.discountPercent ?? 0))[0];
+  const autoOfferDiscount =
+    manualDiscount === 0 && activeVendorOffer
+      ? Math.min(cartSubtotal, Math.round(cartSubtotal * (Number(activeVendorOffer.discount_percent ?? activeVendorOffer.discountPercent ?? 0) / 100)))
+      : 0;
+  const discount = manualDiscount > 0 ? manualDiscount : autoOfferDiscount;
   const total = Math.max(0, cartSubtotal + deliveryFee + tax - discount);
 
+  const handleApplyCoupon = () => {
+    setCouponError('');
+    const code = couponCode.trim().toUpperCase();
+    if (!code) {
+      setCouponApplied(false);
+      return;
+    }
+    const found = dbCoupons.find((c) => String(c.code || '').toUpperCase() === code);
+    if (found) {
+      const minOrd = Number(found.min_order || 0);
+      if (cartSubtotal < minOrd) {
+        setCouponApplied(false);
+        setCouponError(`${code} requires minimum ₹${minOrd} order.`);
+        return;
+      }
+      setCouponApplied(true);
+      return;
+    }
+    if (code === 'VRIDE20') {
+      if (cartSubtotal < 199) {
+        setCouponApplied(false);
+        setCouponError('VRIDE20 requires minimum ₹199 order.');
+        return;
+      }
+      setCouponApplied(true);
+      return;
+    }
+    if (code === 'FIRST50') {
+      if (cartSubtotal < 150) {
+        setCouponApplied(false);
+        setCouponError('FIRST50 requires minimum ₹150 order.');
+        return;
+      }
+      setCouponApplied(true);
+      return;
+    }
+    setCouponApplied(false);
+    setCouponError('Invalid coupon code.');
+  };
+
   const handlePlaceOrder = () => {
+    if (submittingOrder) return;
+    setCheckoutError('');
+    if (cartItems.length === 0) {
+      setCheckoutError('Your cart is empty. Please add items first.');
+      return;
+    }
+    if (cartSubtotal < Number(restaurantInfo.minOrder || 0)) {
+      setCheckoutError(`Minimum order amount is ₹${restaurantInfo.minOrder}. Please add ₹${Number(restaurantInfo.minOrder) - cartSubtotal} more.`);
+      return;
+    }
+    const resolvedAddress = (deliveryAddress || selectedAddress || selectedLocation || '').trim();
+    if (!resolvedAddress || resolvedAddress === 'Select Location') {
+      setCheckoutError('Please enter a complete delivery address.');
+      return;
+    }
+    const bndCheck = validateLocationAgainstBoundary(resolvedAddress, selectedCoords, activeBoundary);
+    if (!bndCheck.allowed) {
+      setCheckoutError(bndCheck.message || 'Delivery address is outside active service boundaries.');
+      return;
+    }
+    if (paymentMethod === 'wallet' && Number(currentUser?.walletBalance || 0) < total) {
+      setCheckoutError('Insufficient wallet balance. Please add money or pick another payment method.');
+      return;
+    }
+
     const finalizeOrder = async () => {
-      const resolvedAddress = (deliveryAddress || selectedAddress || selectedLocation || '').trim();
+      setSubmittingOrder(true);
       const res = await apiRequest('/food/orders', {
         method: 'POST',
         body: JSON.stringify({
           userId: currentUser?.id || 'usr_srilatha',
-          userName: currentUser?.name || 'Sri Latha',
-          restaurantId: restaurantInfo.id,
-          restaurantName: restaurantInfo.name,
+          userName: currentUser?.name || 'Customer',
+          restaurantId: cartRestaurantId || restaurantInfo.id,
+          restaurantName: cartRestaurantName || restaurantInfo.name,
           items: cartItems,
+          couponCode: couponApplied ? cleanCoupon : '',
           subtotal: cartSubtotal,
           deliveryFee,
           tax,
@@ -102,28 +237,42 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
           paymentMethod: paymentMethod.toUpperCase()
         })
       });
-      const o = res?.order;
+      setSubmittingOrder(false);
+      if (!res?.success || !res?.order) {
+        setCheckoutError(res?.message || 'Could not place order. Please try again.');
+        return;
+      }
+      if (paymentMethod === 'wallet') {
+        if (res.walletBalance !== undefined) {
+          setCurrentUser((prev) => ({ ...prev, walletBalance: Number(res.walletBalance) }));
+        } else {
+          deductFromWallet(total);
+        }
+      }
+      const o = res.order;
       const newOrder = {
-        id: o?.id || 'ord_' + Math.floor(10000 + Math.random() * 90000),
-        restaurantName: o?.restaurant_name || restaurantInfo.name,
+        id: o.id,
+        restaurantName: o.restaurant_name || cartRestaurantName || restaurantInfo.name,
         items: cartItems,
         subtotal: cartSubtotal,
         deliveryFee,
         tax,
         discount,
-        total: Number(o?.total || total),
-        deliveryAddress: o?.delivery_address || resolvedAddress,
-        partnerName: o?.partner_name || 'Ramesh K',
-        partnerPhone: o?.partner_phone || '+91 98480 12345',
-        partnerRating: 4.8,
-        partnerTrips: '2,341 trips',
-        partnerAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-        status: o?.status || 'placed',
+        total: Number(o.total || total),
+        deliveryAddress: o.delivery_address || resolvedAddress,
+        pickupCoords: [17.4483, 78.3915],
+        dropCoords: Array.isArray(selectedCoords) && selectedCoords.length >= 2 ? selectedCoords : [17.4483, 78.3915],
+        partnerName: o.partner_name || 'Assigning Rider...',
+        partnerPhone: o.partner_phone || '',
+        partnerRating: o.partner_rating || null,
+        partnerTrips: o.partner_name ? 'Verified Partner' : 'Awaiting Assignment',
+        partnerAvatar: o.partner_avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
+        status: o.status || 'placed',
         currentStep: 1,
-        etaText: 'Arriving in 25 min',
-        otp: o?.otp || '4829',
+        etaText: o.eta_text || 'Order Placed',
+        otp: o.otp || '----',
         paymentMethod: paymentMethod.toUpperCase(),
-        createdAt: o?.created_at || new Date().toISOString()
+        createdAt: o.created_at || new Date().toISOString()
       };
       clearCart();
       setActiveFoodOrder(newOrder);
@@ -135,17 +284,36 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
       openRazorpayCheckout({
         amount: total,
         name: 'V RIDE Food',
-        description: 'Paradise Biryani Order',
+        description: `${cartRestaurantName || restaurantInfo.name} Order`,
         purpose: 'food_order',
         user: currentUser,
         onSuccess: () => finalizeOrder(),
-        onFailure: () => {}
+        onFailure: (errMsg) => setCheckoutError(errMsg || 'Payment cancelled or failed.')
       });
       return;
     }
 
     finalizeOrder();
   };
+
+  const tabOptions = [
+    'All',
+    ...Array.from(
+      new Set(
+        [...(restaurantInfo.categories || []), ...menuItems.map((m) => m.category)]
+          .map((c) => String(c || '').trim())
+          .filter((c) => c && c.toLowerCase() !== 'all')
+      )
+    )
+  ];
+  const visibleMenuItems = menuItems.filter((item) => {
+    if (activeTab !== 'All' && item.category !== activeTab) return false;
+    if (menuSearch.trim()) {
+      const q = menuSearch.trim().toLowerCase();
+      if (!item.name.toLowerCase().includes(q) && !(item.description || '').toLowerCase().includes(q)) return false;
+    }
+    return true;
+  });
 
   return (
     <div className={`flex flex-col bg-white select-none ${cartCount > 0 ? 'main-content-with-cart' : 'pb-3'}`}>
@@ -176,6 +344,7 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
               <Heart className={`w-4 h-4 ${isFavorite ? 'fill-red-500 text-red-500' : 'text-gray-800'}`} />
             </button>
             <button
+              onClick={() => { setShowMenuSearch((v) => !v); setMenuSearch(''); }}
               className="w-8 h-8 rounded-full bg-white/90 backdrop-blur-sm flex items-center justify-center text-gray-800 shadow active:scale-95"
               aria-label="Search"
             >
@@ -197,34 +366,44 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
         </div>
         <p className="text-xs text-gray-500 font-medium mt-0.5">{restaurantInfo.cuisines.join(' · ')}</p>
 
-        {/* Stats Row matching screenshot: 30-40 min Delivery | ₹40 Delivery Fee | ₹200 Min Order */}
+        {/* Stats Row matching screenshot */}
         <div className="grid grid-cols-3 gap-2 py-3 mt-2 border-y border-gray-100 text-center">
           <div>
-            <span className="text-xs font-bold text-gray-900 block">30–40 min</span>
+            <span className="text-xs font-bold text-gray-900 block">{restaurantInfo.deliveryTime}</span>
             <span className="text-[10px] text-gray-400">Delivery</span>
           </div>
           <div className="border-x border-gray-100">
-            <span className="text-xs font-bold text-gray-900 block">₹40</span>
+            <span className="text-xs font-bold text-gray-900 block">₹{restaurantInfo.deliveryFee}</span>
             <span className="text-[10px] text-gray-400">Delivery Fee</span>
           </div>
           <div>
-            <span className="text-xs font-bold text-gray-900 block">₹200</span>
+            <span className="text-xs font-bold text-gray-900 block">₹{restaurantInfo.minOrder}</span>
             <span className="text-[10px] text-gray-400">Min Order</span>
           </div>
         </div>
+        {showMenuSearch && (
+          <div className="mt-2">
+            <input
+              type="text"
+              value={menuSearch}
+              onChange={(e) => setMenuSearch(e.target.value)}
+              placeholder="Search dishes in this menu..."
+              className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold focus:outline-none focus:border-[#FFD600]"
+            />
+          </div>
+        )}
       </div>
 
-      {/* Category Tabs matching screenshot (Recommended, Biryani, Combos, Starters) */}
+      {/* Category Tabs */}
       <div className="px-5 pt-2 pb-1 flex gap-2 border-b border-gray-100 overflow-x-auto no-scrollbar">
-        {['Recommended', 'Biryani', 'Combos', 'Starters'].map(tab => (
+        {tabOptions.map(tab => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
-            className={`px-3 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap ${
-              activeTab === tab
-                ? 'bg-vride-yellow text-black shadow-xs'
-                : 'text-gray-600 hover:bg-gray-100'
-            }`}
+            className={`px-3 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap ${activeTab === tab
+              ? 'bg-vride-yellow text-black shadow-xs'
+              : 'text-gray-600 hover:bg-gray-100'
+              }`}
           >
             {tab}
           </button>
@@ -233,65 +412,75 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
 
       {/* Menu Item Cards matching screenshot */}
       <div className="px-5 pt-3 space-y-3">
-        {menuItems.map(item => {
-          const inCart = cartItems.find(i => i.id === item.id);
-          return (
-            <div
-              key={item.id}
-              className="p-3 rounded-2xl bg-white border border-gray-100 shadow-sm flex items-center justify-between gap-3 hover:border-yellow-200 transition"
-            >
-              <div className="flex items-center gap-3">
-                <img
-                  src={item.image}
-                  alt={item.name}
-                  className="w-16 h-16 rounded-xl object-cover shadow-xs"
-                />
-                <div>
-                  {/* Veg / Non-veg tag icon */}
-                  <div className="flex items-center gap-1.5">
-                    <span className={`w-3 h-3 rounded-sm border flex items-center justify-center ${item.isVeg ? 'border-green-600' : 'border-red-600'}`}>
-                      <span className={`w-1.5 h-1.5 rounded-full ${item.isVeg ? 'bg-green-600' : 'bg-red-600'}`}></span>
-                    </span>
-                    <h3 className="font-extrabold text-xs text-gray-900 leading-snug">{item.name}</h3>
-                  </div>
+        {loadingMenu ? (
+          <div className="p-6 rounded-2xl bg-gray-50 border border-gray-100 text-center text-xs font-bold text-gray-500">
+            Loading menu...
+          </div>
+        ) : visibleMenuItems.length === 0 ? (
+          <div className="p-6 rounded-2xl bg-gray-50 border border-gray-100 text-center text-xs font-bold text-gray-500">
+            No menu items available for this restaurant right now.
+          </div>
+        ) : (
+          visibleMenuItems.map(item => {
+            const inCart = cartItems.find(i => i.id === item.id);
+            return (
+              <div
+                key={item.id}
+                className="p-3 rounded-2xl bg-white border border-gray-100 shadow-sm flex items-center justify-between gap-3 hover:border-yellow-200 transition"
+              >
+                <div className="flex items-center gap-3">
+                  <img
+                    src={item.image}
+                    alt={item.name}
+                    className="w-16 h-16 rounded-xl object-cover shadow-xs"
+                  />
+                  <div>
+                    {/* Veg / Non-veg tag icon */}
+                    <div className="flex items-center gap-1.5">
+                      <span className={`w-3 h-3 rounded-sm border flex items-center justify-center ${item.isVeg ? 'border-green-600' : 'border-red-600'}`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${item.isVeg ? 'bg-green-600' : 'bg-red-600'}`}></span>
+                      </span>
+                      <h3 className="font-extrabold text-xs text-gray-900 leading-snug">{item.name}</h3>
+                    </div>
 
-                  <div className="flex items-center gap-2 mt-1">
-                    <span className="font-black text-xs text-gray-900">₹{item.price}</span>
-                    <span className="text-[11px] text-gray-400 line-through">₹{item.originalPrice}</span>
+                    <div className="flex items-center gap-2 mt-1">
+                      <span className="font-black text-xs text-gray-900">₹{item.price}</span>
+                      <span className="text-[11px] text-gray-400 line-through">₹{item.originalPrice}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* Add / Quantity Button matching screenshot */}
-              <div>
-                {inCart ? (
-                  <div className="flex items-center gap-2 bg-yellow-50 border border-yellow-300 rounded-xl px-2 py-1">
+                {/* Add / Quantity Button matching screenshot */}
+                <div>
+                  {inCart ? (
+                    <div className="flex items-center gap-2 bg-yellow-50 border border-yellow-300 rounded-xl px-2 py-1">
+                      <button
+                        onClick={() => removeFromCart(item.id)}
+                        className="w-6 h-6 rounded-lg bg-white text-black font-black flex items-center justify-center text-xs shadow-xs"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <span className="text-xs font-black text-black px-1">{inCart.quantity}</span>
+                      <button
+                        onClick={() => addToCart(item, restaurantInfo.id, restaurantInfo.name)}
+                        className="w-6 h-6 rounded-lg bg-vride-yellow text-black font-black flex items-center justify-center text-xs shadow-xs"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ) : (
                     <button
-                      onClick={() => removeFromCart(item.id)}
-                      className="w-6 h-6 rounded-lg bg-white text-black font-black flex items-center justify-center text-xs shadow-xs"
+                      onClick={() => addToCart(item, restaurantInfo.id, restaurantInfo.name)}
+                      className="w-8 h-8 rounded-xl bg-vride-yellow text-black font-black flex items-center justify-center text-sm shadow-sm hover:bg-yellow-400 transition active:scale-95"
                     >
-                      <Minus className="w-3 h-3" />
+                      <Plus className="w-4 h-4 stroke-[3]" />
                     </button>
-                    <span className="text-xs font-black text-black px-1">{inCart.quantity}</span>
-                    <button
-                      onClick={() => addToCart(item, 'rest_paradise')}
-                      className="w-6 h-6 rounded-lg bg-vride-yellow text-black font-black flex items-center justify-center text-xs shadow-xs"
-                    >
-                      <Plus className="w-3 h-3" />
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    onClick={() => addToCart(item, 'rest_paradise')}
-                    className="w-8 h-8 rounded-xl bg-vride-yellow text-black font-black flex items-center justify-center text-sm shadow-sm hover:bg-yellow-400 transition active:scale-95"
-                  >
-                    <Plus className="w-4 h-4 stroke-[3]" />
-                  </button>
-                )}
+                  )}
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })
+        )}
       </div>
 
       {/* Grand & Bright Floating Cart Bar (Above Bottom Navigation Bar) */}
@@ -312,7 +501,7 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
                     {cartCount} {cartCount === 1 ? 'Item' : 'Items'} Added
                   </span>
                 </div>
-                <p className="text-[11px] text-gray-300 font-medium mt-0.5">Paradise Biryani · Tap to checkout</p>
+                <p className="text-[11px] text-gray-300 font-medium mt-0.5">{cartRestaurantName || restaurantInfo.name} · Tap to checkout</p>
               </div>
             </div>
 
@@ -359,13 +548,43 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
               ))}
             </div>
 
-            {/* Coupon Code Banner */}
-            <div className="p-3 bg-red-50 border border-red-200 rounded-xl my-2 flex items-center justify-between">
+            {/* Coupon Code Input */}
+            <div className="p-3 bg-yellow-50/70 border border-yellow-200 rounded-xl my-2 space-y-2">
               <div className="flex items-center gap-2">
-                <Tag className="w-4 h-4 text-red-600" />
-                <span className="text-xs font-extrabold text-red-700">VRIDE20 (20% OFF)</span>
+                <Tag className="w-4 h-4 text-amber-700 shrink-0" />
+                <input
+                  type="text"
+                  value={couponCode}
+                  onChange={(e) => { setCouponCode(e.target.value.toUpperCase()); setCouponError(''); }}
+                  placeholder="Enter coupon (e.g. VRIDE20)"
+                  className="flex-1 bg-white px-2.5 py-1.5 rounded-lg border border-gray-200 text-xs font-bold uppercase focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleApplyCoupon}
+                  className="px-3 py-1.5 rounded-lg bg-black text-[#FFD600] text-[11px] font-black"
+                >
+                  Apply
+                </button>
+                {couponApplied && discount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => { setCouponApplied(false); setCouponCode(''); }}
+                    className="text-[11px] font-bold text-red-600"
+                  >
+                    Remove
+                  </button>
+                )}
               </div>
-              <span className="text-xs font-bold text-green-700">Applied ✓</span>
+              {couponError && <p className="text-[10px] font-bold text-red-600">{couponError}</p>}
+              {couponApplied && manualDiscount > 0 && (
+                <p className="text-[10px] font-bold text-emerald-700">✓ {cleanCoupon} applied (-₹{manualDiscount})</p>
+              )}
+              {manualDiscount === 0 && autoOfferDiscount > 0 && activeVendorOffer && (
+                <p className="text-[10px] font-bold text-emerald-700">
+                  ✓ Restaurant Offer: {activeVendorOffer.title} (-₹{autoOfferDiscount})
+                </p>
+              )}
             </div>
 
             {/* Bill Details */}
@@ -384,7 +603,7 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
               </div>
               {discount > 0 && (
                 <div className="flex justify-between text-green-600 font-bold">
-                  <span>Coupon Discount</span>
+                  <span>{manualDiscount > 0 ? `Coupon Discount (${cleanCoupon})` : 'Restaurant Offer Discount'}</span>
                   <span>-₹{discount}</span>
                 </div>
               )}
@@ -422,7 +641,7 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
                   onClick={() => setPaymentMethod('wallet')}
                   className={`p-2 rounded-xl border text-center font-bold ${paymentMethod === 'wallet' ? 'bg-black text-white border-black' : 'bg-white border-gray-200'}`}
                 >
-                  Wallet (₹{currentUser.walletBalance || 850})
+                  Wallet (₹{Number(currentUser?.walletBalance ?? 0)})
                 </button>
                 <button
                   onClick={() => setPaymentMethod('cod')}
@@ -433,12 +652,24 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', onBack, onNav
               </div>
             </div>
 
+            {checkoutError && (
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-[11px] font-bold text-red-700 mb-2">
+                {checkoutError}
+              </div>
+            )}
+
             {/* Place Order Button */}
             <button
+              type="button"
               onClick={handlePlaceOrder}
-              className="w-full py-3.5 rounded-2xl bg-vride-yellow text-black font-extrabold text-sm shadow-yellow-glow hover:bg-yellow-400 transition active:scale-98"
+              disabled={submittingOrder}
+              className="w-full py-3.5 rounded-2xl bg-vride-yellow text-black font-extrabold text-sm shadow-yellow-glow hover:bg-yellow-400 disabled:opacity-60 transition active:scale-98"
             >
-              Pay ₹{total} & Place Order
+              {submittingOrder
+                ? 'Placing Order...'
+                : paymentMethod === 'cod'
+                  ? `Place Order · ₹${total} (Cash)`
+                  : `Pay ₹${total} & Place Order`}
             </button>
           </div>
         </div>

@@ -2,6 +2,8 @@ import crypto from 'crypto';
 import Razorpay from 'razorpay';
 import { v4 as uuidv4 } from 'uuid';
 import { query, withTransaction } from '../config/db.js';
+import { emitSocketEvent } from '../config/socket.js';
+import { doesRideMatchRiderZone } from '../services/boundaryService.js';
 import {
   uploadBufferToS3,
   listS3Media,
@@ -164,7 +166,8 @@ export const paymentController = {
 
   createOrder: async (req, res) => {
     try {
-      const { amount, purpose = 'service_payment', userId = 'usr_srilatha', meta = {} } = req.body;
+      const { amount, purpose = 'service_payment', meta = {} } = req.body;
+      const userId = req.authUser?.id || req.body.userId;
       const numericAmount = Number(amount);
       if (!numericAmount || numericAmount <= 0) {
         return res.status(400).json({ success: false, message: 'Valid amount (> 0) is required' });
@@ -209,10 +212,10 @@ export const paymentController = {
         razorpay_order_id,
         razorpay_payment_id,
         razorpay_signature,
-        userId = 'usr_srilatha',
         purpose = 'service_payment',
         amount = 0
       } = req.body;
+      const userId = req.authUser?.id || req.body.userId;
 
       const secret = process.env.RAZORPAY_KEY_SECRET;
       if (!secret) {
@@ -228,34 +231,54 @@ export const paymentController = {
         return res.status(400).json({ success: false, message: 'Invalid Razorpay payment signature' });
       }
 
-      const updatedBalance = await withTransaction(async (client) => {
+      const result = await withTransaction(async (client) => {
         const { rows: txRows } = await client.query(
           `UPDATE transactions SET status = 'paid', razorpay_payment_id = $1, updated_at = NOW()
-           WHERE razorpay_order_id = $2 RETURNING *`,
+           WHERE razorpay_order_id = $2 AND status <> 'paid' RETURNING *`,
           [razorpay_payment_id, razorpay_order_id]
         );
         const existingTx = txRows[0];
+        if (!existingTx) {
+          const { rows: prevRows } = await client.query(
+            'SELECT * FROM transactions WHERE razorpay_order_id = $1 LIMIT 1',
+            [razorpay_order_id]
+          );
+          if (!prevRows[0]) {
+            return { error: 'Payment transaction record not found', status: 404 };
+          }
+          const { rows: uRows } = await client.query('SELECT wallet_balance FROM users WHERE id = $1 LIMIT 1', [prevRows[0].user_id || userId]);
+          return {
+            alreadyVerified: true,
+            walletBalance: uRows[0] ? Number(uRows[0].wallet_balance) : null
+          };
+        }
 
         if (purpose === 'wallet_topup') {
-          const creditAmt = Number(amount || existingTx?.amount || 0);
-          if (creditAmt > 0) {
+          const creditAmt = Number(existingTx.amount || 0);
+          const targetUserId = existingTx.user_id || userId;
+          if (creditAmt > 0 && targetUserId) {
             const { rows: userRows } = await client.query(
               `UPDATE users SET wallet_balance = wallet_balance + $1, updated_at = NOW()
                WHERE id = $2 RETURNING wallet_balance`,
-              [creditAmt, userId]
+              [creditAmt, targetUserId]
             );
-            return userRows[0] ? Number(userRows[0].wallet_balance) : null;
+            return { alreadyVerified: false, walletBalance: userRows[0] ? Number(userRows[0].wallet_balance) : null };
           }
         }
-        return null;
+        return { alreadyVerified: false, walletBalance: null };
       });
+
+      if (result.error) {
+        return res.status(result.status).json({ success: false, message: result.error });
+      }
 
       return res.json({
         success: true,
         verified: true,
+        alreadyVerified: result.alreadyVerified,
         paymentId: razorpay_payment_id,
         orderId: razorpay_order_id,
-        walletBalance: updatedBalance
+        walletBalance: result.walletBalance
       });
     } catch (err) {
       console.error('Razorpay verify error:', err);
@@ -264,7 +287,10 @@ export const paymentController = {
   },
 
   listTransactions: async (req, res) => {
-    const { rows } = await query('SELECT * FROM transactions ORDER BY created_at DESC LIMIT 100');
+    const isAdmin = ['admin', 'super_admin'].includes(req.authUser?.role);
+    const { rows } = isAdmin
+      ? await query('SELECT * FROM transactions ORDER BY created_at DESC LIMIT 100')
+      : await query('SELECT * FROM transactions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100', [req.authUser?.id]);
     return res.json({ success: true, data: rows });
   }
 };
@@ -281,18 +307,18 @@ const makePgCrud = (tableName, idPrefix, columnMap) => ({
   },
   create: async (req, res) => {
     const id = `${idPrefix}_${uuidv4().slice(0, 8)}`;
-    const cols = ['id'];
-    const vals = [id];
-    const placeholders = ['$1'];
+    const colValues = new Map([['id', id]]);
 
     for (const [key, value] of Object.entries(req.body || {})) {
       const col = columnMap[key] || toSnake(key);
       if (columnMap._allowed.includes(col)) {
-        cols.push(col);
-        vals.push(typeof value === 'object' && value !== null ? JSON.stringify(value) : value);
-        placeholders.push(`$${vals.length}`);
+        colValues.set(col, typeof value === 'object' && value !== null ? JSON.stringify(value) : value);
       }
     }
+
+    const cols = Array.from(colValues.keys());
+    const vals = Array.from(colValues.values());
+    const placeholders = cols.map((_, idx) => `$${idx + 1}`);
 
     const { rows } = await query(
       `INSERT INTO ${tableName} (${cols.join(', ')}) VALUES (${placeholders.join(', ')}) RETURNING *`,
@@ -329,15 +355,174 @@ const makePgCrud = (tableName, idPrefix, columnMap) => ({
   }
 });
 
-export const usersCrud = makePgCrud('users', 'usr', { _allowed: ['name', 'phone', 'email', 'avatar', 'role', 'wallet_balance', 'saved_addresses'] });
+export const usersCrud = makePgCrud('users', 'usr', { _allowed: ['name', 'phone', 'email', 'avatar', 'role', 'wallet_balance', 'saved_addresses', 'status'] });
 export const partnersCrud = makePgCrud('partners', 'ptn', { _allowed: ['name', 'phone', 'email', 'city', 'vehicle_type', 'vehicle_model', 'vehicle_number', 'is_online', 'status', 'wallet_balance', 'cash_collected', 'rating', 'total_trips'] });
 export const restaurantsCrud = makePgCrud('restaurants', 'rest', { _allowed: ['name', 'owner', 'phone', 'email', 'address', 'area', 'city', 'cuisine', 'cuisines', 'is_open', 'is_featured', 'status', 'delivery_fee', 'min_order', 'rating'] });
-export const menuItemsCrud = makePgCrud('menu_items', 'menu', { _allowed: ['restaurant_id', 'name', 'description', 'price', 'original_price', 'is_veg', 'category', 'image', 'prep_time', 'is_available', 'variants', 'addons'] });
+const baseMenuItemsCrud = makePgCrud('menu_items', 'menu', { _allowed: ['restaurant_id', 'name', 'description', 'price', 'original_price', 'is_veg', 'category', 'image', 'prep_time', 'is_available', 'variants', 'addons'] });
+
+export const menuItemsCrud = {
+  list: async (req, res) => {
+    if (req.authUser?.role === 'vendor') {
+      const restId = req.authUser.restaurantId || req.authUser.id;
+      const { rows } = await query('SELECT * FROM menu_items WHERE restaurant_id = $1 ORDER BY created_at DESC', [restId]);
+      return res.json({ success: true, data: rows });
+    }
+    return baseMenuItemsCrud.list(req, res);
+  },
+  create: async (req, res) => {
+    if (req.authUser?.role === 'vendor') {
+      const restId = req.authUser.restaurantId || req.authUser.id;
+      const bodyCopy = { ...(req.body || {}) };
+      delete bodyCopy.restaurantId;
+      req.body = { ...bodyCopy, restaurant_id: restId };
+    }
+    return baseMenuItemsCrud.create(req, res);
+  },
+  update: async (req, res) => {
+    if (req.authUser?.role === 'vendor') {
+      const restId = req.authUser.restaurantId || req.authUser.id;
+      const { rows } = await query('SELECT restaurant_id FROM menu_items WHERE id = $1 LIMIT 1', [req.params.id]);
+      if (!rows[0]) return res.status(404).json({ success: false, message: 'menu_items item not found' });
+      if (rows[0].restaurant_id !== restId) {
+        return res.status(403).json({ success: false, message: 'Access denied for this menu item' });
+      }
+      delete req.body?.restaurant_id;
+      delete req.body?.restaurantId;
+    }
+    return baseMenuItemsCrud.update(req, res);
+  },
+  remove: async (req, res) => {
+    if (req.authUser?.role === 'vendor') {
+      const restId = req.authUser.restaurantId || req.authUser.id;
+      const { rows } = await query('SELECT restaurant_id FROM menu_items WHERE id = $1 LIMIT 1', [req.params.id]);
+      if (!rows[0]) return res.status(404).json({ success: false, message: 'menu_items item not found' });
+      if (rows[0].restaurant_id !== restId) {
+        return res.status(403).json({ success: false, message: 'Access denied for this menu item' });
+      }
+    }
+    return baseMenuItemsCrud.remove(req, res);
+  }
+};
 export const bannersCrud = makePgCrud('banners', 'bnr', { _allowed: ['title', 'subtitle', 'button_text', 'code', 'service', 'image', 'active'] });
 export const couponsCrud = makePgCrud('coupons', 'cpn', { _allowed: ['code', 'title', 'description', 'discount_type', 'discount_value', 'min_order', 'max_discount', 'active'] });
-export const pricingCrud = makePgCrud('pricing_rules', 'prc', { _allowed: ['service', 'name', 'base_fare', 'per_km_rate', 'waiting_rate_per_min', 'min_fare', 'surge_multiplier', 'commission_percent'] });
-export const payoutsCrud = makePgCrud('payouts', 'pay', { _allowed: ['partner_id', 'partner_name', 'type', 'amount', 'bank_account', 'ifsc', 'status'] });
-export const ticketsCrud = makePgCrud('support_tickets', 'tkt', { _allowed: ['user_id', 'user_name', 'role', 'category', 'order_id', 'subject', 'message', 'priority', 'status'] });
+const basePricingCrud = makePgCrud('pricing_rules', 'prc', { _allowed: ['service', 'name', 'base_fare', 'per_km_rate', 'waiting_rate_per_min', 'min_fare', 'surge_multiplier', 'commission_percent'] });
+export const pricingCrud = {
+  ...basePricingCrud,
+  create: async (req, res) => {
+    try {
+      return await basePricingCrud.create(req, res);
+    } catch (err) {
+      if (err?.code === '23505') {
+        return res.status(400).json({ success: false, message: 'A pricing rule for this service already exists.' });
+      }
+      throw err;
+    }
+  },
+  update: async (req, res) => {
+    const origJson = res.json.bind(res);
+    res.json = async (body) => {
+      if (body?.success && body?.data?.service === 'bike' && body?.data?.base_fare !== undefined) {
+        try {
+          const { rows } = await query("SELECT value FROM app_settings WHERE key = 'global' LIMIT 1");
+          const nextVal = { ...(rows[0]?.value || {}), baseFareBike: Number(body.data.base_fare) };
+          await query(
+            `INSERT INTO app_settings (key, value, updated_at) VALUES ('global', $1::jsonb, NOW())
+             ON CONFLICT (key) DO UPDATE SET value = $1::jsonb, updated_at = NOW()`,
+            [JSON.stringify(nextVal)]
+          );
+        } catch (_) {}
+      }
+      return origJson(body);
+    };
+    return await basePricingCrud.update(req, res);
+  }
+};
+const basePayoutsCrud = makePgCrud('payouts', 'pay', { _allowed: ['partner_id', 'partner_name', 'type', 'amount', 'bank_account', 'ifsc', 'status'] });
+export const payoutsCrud = {
+  ...basePayoutsCrud,
+  update: async (req, res) => {
+    const nextStatus = String(req.body?.status || '').trim().toLowerCase();
+    const isApproving = ['approved', 'paid', 'settled'].includes(nextStatus);
+    if (!isApproving) {
+      return basePayoutsCrud.update(req, res);
+    }
+    try {
+      const result = await withTransaction(async (client) => {
+        const { rows: pRows } = await client.query('SELECT * FROM payouts WHERE id = $1 FOR UPDATE', [req.params.id]);
+        const payout = pRows[0];
+        if (!payout) return { error: 'Payout not found', status: 404 };
+
+        let deductedCash = 0;
+        let remainingCashDue = 0;
+        let netAmount = Number(payout.amount || 0);
+
+        if (payout.type === 'rider' && payout.partner_id && req.body?.deductCashDue !== false) {
+          const { rows: rRows } = await client.query('SELECT cash_collected FROM partners WHERE id = $1 FOR UPDATE', [payout.partner_id]);
+          const cashDue = Number(rRows[0]?.cash_collected || 0);
+          if (cashDue > 0) {
+            deductedCash = Math.min(netAmount, cashDue);
+            netAmount = Math.max(0, netAmount - deductedCash);
+            remainingCashDue = Math.max(0, cashDue - deductedCash);
+            await client.query(
+              'UPDATE partners SET cash_collected = $1, updated_at = NOW() WHERE id = $2',
+              [remainingCashDue, payout.partner_id]
+            );
+            if (deductedCash > 0) {
+              const txId = 'tx_' + uuidv4().slice(0, 8);
+              const dateStr = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+              await client.query(
+                `INSERT INTO transactions (id, user_id, type, category, title, amount, status, date)
+                 VALUES ($1,$2,'debit','Platform Settlement',$3,$4,'paid',$5)`,
+                [txId, payout.partner_id, `Cash Commission Auto-Deducted (Withdrawal ${payout.id})`, deductedCash, dateStr]
+              );
+            }
+          }
+        }
+
+        const nextBank = req.body?.bank_account || payout.bank_account;
+        const nextIfsc = req.body?.bankDetails?.ifscCode || req.body?.ifsc || payout.ifsc;
+        const { rows: updatedRows } = await client.query(
+          `UPDATE payouts
+           SET status = $1, amount = $2, bank_account = $3, ifsc = $4, updated_at = NOW()
+           WHERE id = $5 RETURNING *`,
+          [req.body.status, netAmount, nextBank, nextIfsc, payout.id]
+        );
+        return { data: updatedRows[0], deductedCash, remainingCashDue };
+      });
+
+      if (result.error) {
+        return res.status(result.status || 400).json({ success: false, message: result.error });
+      }
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      console.error('payoutsCrud.update error:', err);
+      return res.status(500).json({ success: false, message: 'Failed to update payout' });
+    }
+  }
+};
+
+const baseTicketsCrud = makePgCrud('support_tickets', 'tkt', { _allowed: ['user_id', 'user_name', 'role', 'category', 'order_id', 'subject', 'message', 'priority', 'status', 'admin_reply'] });
+export const ticketsCrud = {
+  list: async (req, res) => {
+    const isAdmin = ['admin', 'super_admin'].includes(req.authUser?.role);
+    if (isAdmin) return baseTicketsCrud.list(req, res);
+    const { rows } = await query('SELECT * FROM support_tickets WHERE user_id = $1 ORDER BY created_at DESC', [req.authUser?.id]);
+    return res.json({ success: true, data: rows });
+  },
+  create: baseTicketsCrud.create,
+  update: baseTicketsCrud.update,
+  remove: async (req, res) => {
+    const isAdmin = ['admin', 'super_admin'].includes(req.authUser?.role);
+    if (!isAdmin) {
+      const { rows } = await query('SELECT user_id FROM support_tickets WHERE id = $1 LIMIT 1', [req.params.id]);
+      if (!rows[0]) return res.status(404).json({ success: false, message: 'support_tickets item not found' });
+      if (rows[0].user_id !== req.authUser?.id) {
+        return res.status(403).json({ success: false, message: 'Access denied' });
+      }
+    }
+    return baseTicketsCrud.remove(req, res);
+  }
+};
 
 export const ordersManagementController = {
   listAll: async (req, res) => {
@@ -360,10 +545,124 @@ export const ordersManagementController = {
     const tableMap = { ride: 'rides', food: 'food_orders', parcel: 'parcels' };
     const table = tableMap[type];
     if (!table) return res.status(400).json({ success: false, message: 'Invalid order type' });
-    const { status } = req.body;
-    const { rows } = await query(`UPDATE ${table} SET status = COALESCE($1, status), updated_at = NOW() WHERE id = $2 RETURNING *`, [status || null, id]);
+    const { status } = req.body || {};
+    const partnerId = req.body?.partnerId || req.body?.partner_id || req.body?.assigned_rider_id || null;
+    let partnerName = req.body?.partnerName || req.body?.partner_name || null;
+    let partnerPhone = req.body?.partnerPhone || req.body?.partner_phone || null;
+
+    if (partnerId) {
+      const { rows: pRows } = await query('SELECT * FROM partners WHERE id = $1 LIMIT 1', [partnerId]);
+      if (pRows[0]) {
+        partnerName = partnerName || pRows[0].name;
+        partnerPhone = partnerPhone || pRows[0].phone;
+        if (type === 'ride') {
+          const { rows: rRows } = await query('SELECT * FROM rides WHERE id = $1 LIMIT 1', [id]);
+          if (rRows[0] && !doesRideMatchRiderZone(rRows[0], pRows[0])) {
+            return res.status(400).json({
+              success: false,
+              message: `${pRows[0].name || partnerId} is outside this ride's pickup area (${rRows[0].pickup_location || 'pickup zone'}).`
+            });
+          }
+        } else if (type === 'parcel') {
+          const { rows: prRows } = await query('SELECT * FROM parcels WHERE id = $1 LIMIT 1', [id]);
+          if (prRows[0] && !doesRideMatchRiderZone({ pickup_location: prRows[0].pickup_address }, pRows[0])) {
+            return res.status(400).json({
+              success: false,
+              message: `${pRows[0].name || partnerId} is outside this parcel's pickup area (${prRows[0].pickup_address || 'pickup zone'}).`
+            });
+          }
+        }
+      }
+    }
+
+    const { rows: existingRows } = await query(`SELECT * FROM ${table} WHERE id = $1 LIMIT 1`, [id]);
+    const existingOrder = existingRows[0];
+    if (!existingOrder) return res.status(404).json({ success: false, message: 'Order not found' });
+
+    const hasAssignedCol = type === 'ride' || type === 'food';
+    const querySql = hasAssignedCol
+      ? `UPDATE ${table}
+         SET status = COALESCE($1, status),
+             partner_id = COALESCE($2, partner_id),
+             assigned_rider_id = COALESCE($2, assigned_rider_id),
+             partner_name = COALESCE($3, partner_name),
+             partner_phone = COALESCE($4, partner_phone),
+             updated_at = NOW()
+         WHERE id = $5 RETURNING *`
+      : `UPDATE ${table}
+         SET status = COALESCE($1, status),
+             partner_id = COALESCE($2, partner_id),
+             partner_name = COALESCE($3, partner_name),
+             partner_phone = COALESCE($4, partner_phone),
+             updated_at = NOW()
+         WHERE id = $5 RETURNING *`;
+    const { rows } = await query(querySql, [status || null, partnerId, partnerName, partnerPhone, id]);
     if (!rows[0]) return res.status(404).json({ success: false, message: 'Order not found' });
-    return res.json({ success: true, data: rows[0] });
+
+    const updated = rows[0];
+    let walletCredited = 0;
+    let newWalletBalance = null;
+    if (String(status || '').toLowerCase() === 'refunded' && String(existingOrder.status || '').toLowerCase() !== 'refunded') {
+      const refundAmt = Number(
+        req.body?.refundAmount ?? existingOrder.fare ?? existingOrder.total ?? existingOrder.amount ?? existingOrder.delivery_fee ?? 0
+      );
+      const targetUserId = existingOrder.user_id || req.body?.userId || null;
+      if (refundAmt > 0 && targetUserId) {
+        const { rows: uRows } = await query(
+          `UPDATE users SET wallet_balance = COALESCE(wallet_balance, 0) + $1 WHERE id = $2 RETURNING id, wallet_balance`,
+          [refundAmt, targetUserId]
+        );
+        if (uRows[0]) {
+          walletCredited = refundAmt;
+          newWalletBalance = Number(uRows[0].wallet_balance || 0);
+          await query(
+            `INSERT INTO transactions (id, user_id, type, title, amount, status, date)
+             VALUES ($1,$2,'credit',$3,$4,'refunded',$5)`,
+            [`tx_${uuidv4().slice(0, 8)}`, targetUserId, `Refund for ${type.toUpperCase()} #${id}`, refundAmt, new Date().toLocaleDateString('en-IN')]
+          );
+          emitSocketEvent('wallet:updated', {
+            userId: targetUserId,
+            balance: newWalletBalance,
+            refundOrderId: id,
+            amount: refundAmt
+          });
+        }
+      }
+    }
+    if (partnerId) {
+      const jobPayload = {
+        ...updated,
+        jobType: type,
+        pickupTitle: updated.pickup_location || updated.pickup_address || updated.restaurant_name || 'Pickup Point',
+        pickupAddress: updated.pickup_location || updated.pickup_address || updated.restaurant_name || '',
+        dropTitle: updated.drop_location || updated.drop_address || updated.user_name || 'Drop Point',
+        dropAddress: updated.drop_location || updated.drop_address || updated.delivery_address || '',
+        customerName: updated.user_name || updated.sender_name || 'Customer',
+        customerPhone: updated.user_phone || updated.sender_phone || '',
+        fare: Number(updated.fare || updated.delivery_fee || updated.total || 0),
+        otp: updated.otp || ''
+      };
+      emitSocketEvent('job:assigned', {
+        riderId: partnerId,
+        jobType: type,
+        jobId: id,
+        status: updated.status,
+        job: jobPayload
+      }, 'riders');
+      emitSocketEvent('job:status_update', {
+        jobId: id,
+        jobType: type,
+        status: updated.status || 'accepted',
+        riderId: partnerId,
+        rider: {
+          id: partnerId,
+          name: partnerName || 'V RIDE Partner',
+          phone: partnerPhone || ''
+        }
+      });
+    }
+
+    return res.json({ success: true, data: updated, walletCredited, newWalletBalance });
   },
   deleteOrder: async (req, res) => {
     const { type, id } = req.params;

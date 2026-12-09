@@ -13,17 +13,20 @@ export const SupportScreen = ({ onBack }) => {
   const [category, setCategory] = useState('Ride Booking');
   const [message, setMessage] = useState('');
   const [attachmentUrl, setAttachmentUrl] = useState('');
+  const [uploadError, setUploadError] = useState('');
+  const [submitError, setSubmitError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [ticketSent, setTicketSent] = useState(false);
   const [tickets, setTickets] = useState([]);
 
   useEffect(() => {
+    const uid = currentUser?.id || 'usr_srilatha';
     apiRequest('/support/tickets').then((res) => {
       if (res?.success && Array.isArray(res.data)) {
-        setTickets(res.data);
+        setTickets(res.data.filter((t) => !t.user_id || t.user_id === uid || t.userId === uid));
       }
     });
-  }, []);
+  }, [currentUser?.id]);
 
   const faqs = [
     {
@@ -47,27 +50,29 @@ export const SupportScreen = ({ onBack }) => {
   const handleFileAttach = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setUploadError('');
     setUploading(true);
     const res = await uploadMediaToS3(file, 'support-attachments');
     setUploading(false);
     if (res?.success && res.data?.url) {
       setAttachmentUrl(res.data.url);
     } else {
-      setAttachmentUrl(URL.createObjectURL(file));
+      setAttachmentUrl('');
+      setUploadError(res?.message || 'Unable to upload screenshot. You can still submit the ticket.');
     }
   };
 
   const handleSubmitTicket = async (e) => {
     e.preventDefault();
+    setSubmitError('');
     if (!message.trim()) return;
-    setTicketSent(true);
 
     const payload = {
       userId: currentUser?.id || 'usr_srilatha',
       userName: currentUser?.name || 'Sri Latha',
       category,
-      subject: subject || `${category} Support Request`,
-      message,
+      subject: subject.trim() || `${category} Support Request`,
+      message: message.trim(),
       attachmentUrl
     };
 
@@ -76,13 +81,19 @@ export const SupportScreen = ({ onBack }) => {
       body: JSON.stringify(payload)
     });
 
-    const newTicket = res?.data || {
+    if (!res?.success) {
+      setSubmitError('Unable to submit ticket right now. Please try again.');
+      return;
+    }
+
+    const newTicket = res.ticket || res.data || {
       id: `tkt_${Date.now()}`,
       ...payload,
       status: 'open',
       createdAt: new Date().toISOString()
     };
 
+    setTicketSent(true);
     setTickets((prev) => [newTicket, ...prev]);
     setSubject('');
     setMessage('');
@@ -91,8 +102,12 @@ export const SupportScreen = ({ onBack }) => {
   };
 
   const handleDeleteTicket = async (id) => {
-    await apiRequest(`/support/tickets/${id}`, { method: 'DELETE' });
-    setTickets((prev) => prev.filter((t) => t.id !== id));
+    const res = await apiRequest(`/support/tickets/${id}`, { method: 'DELETE' });
+    if (res?.success) {
+      setTickets((prev) => prev.filter((t) => t.id !== id));
+    } else {
+      setSubmitError(res?.message || 'Unable to delete ticket right now.');
+    }
   };
 
   return (
@@ -190,7 +205,14 @@ export const SupportScreen = ({ onBack }) => {
                 <span>{uploading ? 'Uploading...' : attachmentUrl ? 'Screenshot Attached ✓' : 'Upload Screenshot'}</span>
                 <input type="file" accept="image/*" onChange={handleFileAttach} className="hidden" />
               </label>
+              {uploadError && <p className="text-[11px] text-amber-700 font-semibold mt-1">{uploadError}</p>}
             </div>
+
+            {submitError && (
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-[11px] font-bold text-red-700">
+                {submitError}
+              </div>
+            )}
 
             <button
               type="submit"
@@ -220,9 +242,8 @@ export const SupportScreen = ({ onBack }) => {
               <div className="flex items-center justify-between">
                 <span className="font-black text-xs text-gray-900">{t.subject}</span>
                 <div className="flex items-center gap-1.5">
-                  <span className={`text-[9px] font-black px-2 py-0.5 rounded-full uppercase ${
-                    t.status === 'resolved' ? 'bg-emerald-100 text-emerald-700' : 'bg-yellow-100 text-yellow-800'
-                  }`}>
+                  <span className={`text-[9px] font-black px-2 py-0.5 rounded-full uppercase ${t.status === 'resolved' ? 'bg-emerald-100 text-emerald-700' : 'bg-yellow-100 text-yellow-800'
+                    }`}>
                     {t.status || 'open'}
                   </span>
                   <button
@@ -235,9 +256,9 @@ export const SupportScreen = ({ onBack }) => {
                 </div>
               </div>
               <p className="text-[11px] text-gray-600">{t.message}</p>
-              {t.adminReply && (
+              {(t.adminReply || t.admin_reply) && (
                 <div className="p-2 rounded-xl bg-emerald-50 text-[10px] text-emerald-800 font-semibold">
-                  Support Reply: {t.adminReply}
+                  Support Reply: {t.adminReply || t.admin_reply}
                 </div>
               )}
             </div>

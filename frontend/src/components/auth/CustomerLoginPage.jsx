@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Lock, Smartphone, UserPlus, Eye, EyeOff, ArrowRight } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { authApiRequest } from '../../services/api';
-import { AuthLayoutShell, ForgotPasswordModal, getDashboardPathForRole } from './AuthShared';
+import { AuthLayoutShell, ForgotPasswordModal, GoogleSignInButton, getDashboardPathForRole } from './AuthShared';
 
 export const CustomerLoginPage = () => {
   const navigate = useNavigate();
@@ -28,11 +28,13 @@ export const CustomerLoginPage = () => {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const [showForgot, setShowForgot] = useState(false);
 
   const handlePasswordLogin = async (e) => {
     e.preventDefault();
     setError('');
+    setSuccessMsg('');
     setLoading(true);
     const res = await authApiRequest('/auth/login', {
       method: 'POST',
@@ -101,13 +103,20 @@ export const CustomerLoginPage = () => {
     });
     setLoading(false);
 
-    if (!res?.success || !res.token || !res.user) {
+    if (!res?.success || !res.user) {
       setError(res?.message || 'Registration failed.');
       return;
     }
 
-    loginWithSession(res.token, res.user);
-    navigate('/customer', { replace: true });
+    setIdentifier(regEmail || regPhone);
+    setPassword('');
+    setRegName('');
+    setRegPhone('');
+    setRegEmail('');
+    setRegPassword('');
+    setError('');
+    setSuccessMsg('Account created successfully! Please sign in to continue.');
+    setMode('password');
   };
 
   return (
@@ -130,7 +139,7 @@ export const CustomerLoginPage = () => {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => { setMode(tab.id); setError(''); }}
+                onClick={() => { setMode(tab.id); setError(''); setSuccessMsg(''); }}
                 className={`py-2 px-2 rounded-xl text-[11px] font-black flex items-center justify-center gap-1 transition ${
                   active ? 'bg-[#FFD000] text-black shadow-xs' : 'text-gray-600 hover:text-black'
                 }`}
@@ -187,6 +196,12 @@ export const CustomerLoginPage = () => {
                 </button>
               </div>
             </div>
+
+            {successMsg && (
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-700 font-bold">
+                {successMsg}
+              </div>
+            )}
 
             {error && (
               <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-[11px] text-red-700 font-bold">
@@ -249,6 +264,12 @@ export const CustomerLoginPage = () => {
                     Demo OTP: {devOtpHint}
                   </p>
                 )}
+              </div>
+            )}
+
+            {successMsg && (
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-700 font-bold">
+                {successMsg}
               </div>
             )}
 
@@ -316,6 +337,12 @@ export const CustomerLoginPage = () => {
               />
             </div>
 
+            {successMsg && (
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-700 font-bold">
+                {successMsg}
+              </div>
+            )}
+
             {error && (
               <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-[11px] text-red-700 font-bold">
                 {error}
@@ -333,6 +360,15 @@ export const CustomerLoginPage = () => {
             </button>
           </form>
         )}
+
+        <GoogleSignInButton
+          loginPortal="customer"
+          onError={setError}
+          onAuthSuccess={(res) => {
+            loginWithSession(res.token, res.user);
+            navigate(getDashboardPathForRole(res.user.role), { replace: true });
+          }}
+        />
       </div>
 
       <ForgotPasswordModal

@@ -14,7 +14,7 @@ export const SplashScreen = ({ onFinish }) => {
   return (
     <div
       onClick={() => { setFading(true); setTimeout(onFinish, 200); }}
-      className={`fixed inset-0 z-50 bg-[#080808] flex flex-col items-center justify-center p-6 text-white cursor-pointer transition-opacity duration-300 ${
+      className={`fixed inset-0 z-[1100] bg-[#080808] flex flex-col items-center justify-center p-6 text-white cursor-pointer transition-opacity duration-300 ${
         fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >

@@ -34,12 +34,28 @@ import {
   authSystemController,
   requireAuth,
   requireActiveAccount,
-  requireRole
+  requireRole,
+  requireSelfOrAdmin,
+  requireVendorAccess
 } from '../controllers/authSystemController.js';
 import { onboardingController } from '../controllers/onboardingController.js';
+import { boundaryController } from '../controllers/boundaryController.js';
 import { documentUploadController } from '../controllers/documentUploadController.js';
 
 const router = express.Router();
+
+// Ensure every async route handler & middleware forwards rejections to Express error middleware
+const asyncHandler = (fn) => (req, res, next) =>
+  Promise.resolve(fn(req, res, next)).catch(next);
+
+for (const method of ['get', 'post', 'put', 'delete', 'patch']) {
+  const original = router[method].bind(router);
+  router[method] = (path, ...handlers) =>
+    original(
+      path,
+      ...handlers.map((h) => (typeof h === 'function' && h.length < 4 ? asyncHandler(h) : h))
+    );
+}
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 15 * 1024 * 1024 } // 15MB max upload
@@ -48,6 +64,7 @@ const upload = multer({
 // --- Auth Routes ---
 router.post('/auth/login', authSystemController.login);
 router.post('/auth/register', authSystemController.register);
+router.post('/auth/google', authSystemController.googleLogin);
 router.post('/auth/send-otp', authSystemController.sendOtp);
 router.post('/auth/verify-otp', authSystemController.verifyOtp);
 router.post('/auth/forgot-password', authSystemController.forgotPassword);
@@ -57,46 +74,48 @@ router.post('/auth/logout', authSystemController.logout);
 router.put('/auth/profile', requireAuth, authController.updateProfile);
 
 // --- Media & Document Management Routes ---
-router.post('/media/upload', upload.single('file'), mediaController.upload);
+router.post('/media/upload', requireAuth, upload.single('file'), mediaController.upload);
 router.get('/media/file/:id', mediaController.serveFile);
-router.get('/media/list', mediaController.list);
-router.delete('/media', mediaController.remove);
-router.post('/media/presign', mediaController.presign);
+router.get('/media/list', requireAuth, requireRole('admin', 'super_admin'), mediaController.list);
+router.delete('/media', requireAuth, requireRole('admin', 'super_admin'), mediaController.remove);
+router.post('/media/presign', requireAuth, mediaController.presign);
 
 // --- Razorpay Payment Gateway Routes ---
 router.get('/payments/config', paymentController.getConfig);
-router.post('/payments/create-order', paymentController.createOrder);
-router.post('/payments/verify', paymentController.verifyPayment);
-router.get('/payments/transactions', paymentController.listTransactions);
+router.post('/payments/create-order', requireAuth, paymentController.createOrder);
+router.post('/payments/verify', requireAuth, paymentController.verifyPayment);
+router.get('/payments/transactions', requireAuth, paymentController.listTransactions);
 
 // --- Ride Booking Routes ---
 router.post('/rides/estimate', rideController.estimateFare);
-router.post('/rides/book', rideController.bookRide);
-router.get('/rides', rideController.getRides);
-router.get('/rides/:id', rideController.getRideById);
-router.put('/rides/:id/status', rideController.updateRideStatus);
-router.post('/rides/:id/rate', rideController.rateRide);
+router.post('/rides/book', requireAuth, rideController.bookRide);
+router.get('/rides', requireAuth, rideController.getRides);
+router.get('/rides/:id', requireAuth, rideController.getRideById);
+router.put('/rides/:id/status', requireAuth, rideController.updateRideStatus);
+router.post('/rides/:id/pay', requireAuth, rideController.payRide);
+router.post('/rides/:id/rate', requireAuth, rideController.rateRide);
 
 // --- Parcel & Pick-Drop Routes ---
 router.post('/parcels/estimate', parcelController.estimateFare);
-router.post('/parcels/book', parcelController.bookParcel);
-router.get('/parcels', parcelController.getParcels);
-router.post('/pickdrop/book', parcelController.bookPickDrop);
-router.get('/pickdrop', parcelController.getPickDrops);
+router.post('/parcels/book', requireAuth, parcelController.bookParcel);
+router.get('/parcels', requireAuth, parcelController.getParcels);
+router.put('/parcels/:id/status', requireAuth, parcelController.updateParcelStatus);
+router.post('/pickdrop/book', requireAuth, parcelController.bookPickDrop);
+router.get('/pickdrop', requireAuth, parcelController.getPickDrops);
 
 // --- Food Ordering Routes ---
 router.get('/food/restaurants', foodController.getRestaurants);
 router.get('/food/restaurants/:id', foodController.getRestaurantById);
-router.post('/food/orders', foodController.createFoodOrder);
-router.get('/food/orders', foodController.getOrders);
-router.get('/food/orders/:id', foodController.getOrderById);
-router.put('/food/orders/:id/status', foodController.updateOrderStatus);
+router.post('/food/orders', requireAuth, foodController.createFoodOrder);
+router.get('/food/orders', requireAuth, foodController.getOrders);
+router.get('/food/orders/:id', requireAuth, foodController.getOrderById);
+router.put('/food/orders/:id/status', requireAuth, foodController.updateOrderStatus);
 
 // --- Delivery Partner Routes ---
-router.get('/partner/:id/profile', partnerController.getProfile);
-router.put('/partner/:id/toggle-online', partnerController.toggleOnline);
-router.get('/partner/:id/jobs', partnerController.getJobs);
-router.post('/partner/withdrawal', partnerController.requestWithdrawal);
+router.get('/partner/:id/profile', requireAuth, requireRole('rider', 'admin', 'super_admin'), requireSelfOrAdmin('id'), partnerController.getProfile);
+router.put('/partner/:id/toggle-online', requireAuth, requireRole('rider'), requireActiveAccount, requireSelfOrAdmin('id'), partnerController.toggleOnline);
+router.get('/partner/:id/jobs', requireAuth, requireRole('rider', 'admin', 'super_admin'), requireSelfOrAdmin('id'), partnerController.getJobs);
+router.post('/partner/withdrawal', requireAuth, requireRole('rider'), requireActiveAccount, partnerController.requestWithdrawal);
 
 // --- Admin & Management Full CRUD Routes ---
 router.get('/admin/stats', requireAuth, requireRole('admin', 'super_admin'), adminController.getDashboardStats);
@@ -124,10 +143,10 @@ router.post('/admin/restaurants', requireAuth, requireRole('admin', 'super_admin
 router.put('/admin/restaurants/:id', requireAuth, requireRole('admin', 'super_admin'), restaurantsCrud.update);
 router.delete('/admin/restaurants/:id', requireAuth, requireRole('admin', 'super_admin'), restaurantsCrud.remove);
 
-router.get('/admin/menu-items', requireAuth, requireRole('vendor', 'admin', 'super_admin'), menuItemsCrud.list);
-router.post('/admin/menu-items', requireAuth, requireRole('vendor', 'admin', 'super_admin'), menuItemsCrud.create);
-router.put('/admin/menu-items/:id', requireAuth, requireRole('vendor', 'admin', 'super_admin'), menuItemsCrud.update);
-router.delete('/admin/menu-items/:id', requireAuth, requireRole('vendor', 'admin', 'super_admin'), menuItemsCrud.remove);
+router.get('/admin/menu-items', requireAuth, requireRole('vendor', 'admin', 'super_admin'), requireActiveAccount, menuItemsCrud.list);
+router.post('/admin/menu-items', requireAuth, requireRole('vendor', 'admin', 'super_admin'), requireActiveAccount, menuItemsCrud.create);
+router.put('/admin/menu-items/:id', requireAuth, requireRole('vendor', 'admin', 'super_admin'), requireActiveAccount, menuItemsCrud.update);
+router.delete('/admin/menu-items/:id', requireAuth, requireRole('vendor', 'admin', 'super_admin'), requireActiveAccount, menuItemsCrud.remove);
 
 // Banners CRUD
 router.get('/admin/banners', requireAuth, requireRole('admin', 'super_admin'), bannersCrud.list);
@@ -158,19 +177,19 @@ router.put('/admin/orders/:type/:id', requireAuth, requireRole('admin', 'super_a
 router.delete('/admin/orders/:type/:id', requireAuth, requireRole('admin', 'super_admin'), ordersManagementController.deleteOrder);
 
 // --- Wallet Routes ---
-router.get('/wallet', walletController.getBalance);
-router.post('/wallet/add', walletController.addMoney);
+router.get('/wallet', requireAuth, walletController.getBalance);
+router.post('/wallet/add', requireAuth, walletController.addMoney);
 
 // --- Unified Role Authentication ---
 router.post('/auth/portal-login', unifiedAuthController.portalLogin);
 
-// --- Rider Panel Routes (Protected: Approved Riders Only) ---
-router.get('/rider/:id/dashboard', requireAuth, requireRole('rider', 'admin', 'super_admin'), requireActiveAccount, riderPanelController.getDashboard);
-router.put('/rider/:id/duty', requireAuth, requireRole('rider'), requireActiveAccount, riderPanelController.toggleDuty);
-router.put('/rider/:id/location', requireAuth, requireRole('rider'), requireActiveAccount, riderPanelController.updateLocation);
-router.put('/rider/:id/profile', requireAuth, requireRole('rider'), requireActiveAccount, riderPanelController.updateProfile);
-router.post('/rider/:id/withdraw', requireAuth, requireRole('rider'), requireActiveAccount, riderPanelController.withdrawWallet);
-router.post('/rider/:id/settle-cash', requireAuth, requireRole('rider'), requireActiveAccount, riderPanelController.settleCash);
+// --- Rider Panel Routes (Protected: Approved Riders Only, Owner-Scoped) ---
+router.get('/rider/:id/dashboard', requireAuth, requireRole('rider', 'admin', 'super_admin'), requireActiveAccount, requireSelfOrAdmin('id'), riderPanelController.getDashboard);
+router.put('/rider/:id/duty', requireAuth, requireRole('rider'), requireActiveAccount, requireSelfOrAdmin('id'), riderPanelController.toggleDuty);
+router.put('/rider/:id/location', requireAuth, requireRole('rider'), requireActiveAccount, requireSelfOrAdmin('id'), riderPanelController.updateLocation);
+router.put('/rider/:id/profile', requireAuth, requireRole('rider'), requireActiveAccount, requireSelfOrAdmin('id'), riderPanelController.updateProfile);
+router.post('/rider/:id/withdraw', requireAuth, requireRole('rider'), requireActiveAccount, requireSelfOrAdmin('id'), riderPanelController.withdrawWallet);
+router.post('/rider/:id/settle-cash', requireAuth, requireRole('rider'), requireActiveAccount, requireSelfOrAdmin('id'), riderPanelController.settleCash);
 router.post('/rider/jobs/:jobId/accept', requireAuth, requireRole('rider'), requireActiveAccount, riderPanelController.acceptJob);
 router.post('/rider/jobs/:jobId/reject', requireAuth, requireRole('rider'), requireActiveAccount, riderPanelController.rejectJob);
 router.put('/rider/jobs/:jobId/stage', requireAuth, requireRole('rider'), requireActiveAccount, riderPanelController.updateJobStage);
@@ -179,34 +198,46 @@ router.post('/rider/jobs/:jobId/complete', requireAuth, requireRole('rider'), re
 router.post('/rider/sos', requireAuth, requireRole('rider'), requireActiveAccount, riderPanelController.recordSos);
 router.get('/tracking/active', requireAuth, requireRole('admin', 'super_admin'), riderPanelController.getActiveTracking);
 
-// --- Restaurant Vendor Panel Routes (Protected: Approved Vendors Only) ---
-router.get('/vendor/:id/dashboard', requireAuth, requireRole('vendor', 'admin', 'super_admin'), requireActiveAccount, vendorPanelController.getDashboard);
-router.put('/vendor/:id/settings', requireAuth, requireRole('vendor'), requireActiveAccount, vendorPanelController.updateSettings);
-router.put('/vendor/:id/profile', requireAuth, requireRole('vendor'), requireActiveAccount, vendorPanelController.updateProfile);
+// --- Restaurant Vendor Panel Routes (Protected: Approved Vendors Only, Tenant-Scoped) ---
+router.get('/vendor/:id/dashboard', requireAuth, requireRole('vendor', 'admin', 'super_admin'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.getDashboard);
+router.put('/vendor/:id/settings', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.updateSettings);
+router.put('/vendor/:id/profile', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.updateProfile);
 router.put('/vendor/orders/:orderId/transition', requireAuth, requireRole('vendor'), requireActiveAccount, vendorPanelController.transitionOrder);
-router.post('/vendor/:id/withdraw', requireAuth, requireRole('vendor'), requireActiveAccount, vendorPanelController.withdrawWallet);
-router.get('/vendor/:id/categories', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, vendorPanelController.categoriesCrud.list);
-router.post('/vendor/:id/categories', requireAuth, requireRole('vendor'), requireActiveAccount, vendorPanelController.categoriesCrud.create);
-router.put('/vendor/:id/categories/:catId', requireAuth, requireRole('vendor'), requireActiveAccount, vendorPanelController.categoriesCrud.update);
-router.delete('/vendor/:id/categories/:catId', requireAuth, requireRole('vendor'), requireActiveAccount, vendorPanelController.categoriesCrud.remove);
-router.get('/vendor/:id/offers', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, vendorPanelController.offersCrud.list);
-router.post('/vendor/:id/offers', requireAuth, requireRole('vendor'), requireActiveAccount, vendorPanelController.offersCrud.create);
-router.put('/vendor/:id/offers/:offerId', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, vendorPanelController.offersCrud.update);
-router.get('/vendor/:id/reviews', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, vendorPanelController.reviewsCrud.list);
-router.post('/vendor/:id/reviews/:reviewId/reply', requireAuth, requireRole('vendor'), requireActiveAccount, vendorPanelController.reviewsCrud.reply);
-router.post('/vendor/:id/reviews/:reviewId/report', requireAuth, requireRole('vendor'), requireActiveAccount, vendorPanelController.reviewsCrud.report);
-router.get('/vendor/:id/staff', requireAuth, requireRole('vendor'), requireActiveAccount, vendorPanelController.staffCrud.list);
-router.post('/vendor/:id/staff', requireAuth, requireRole('vendor'), requireActiveAccount, vendorPanelController.staffCrud.create);
-router.put('/vendor/:id/staff/:staffId', requireAuth, requireRole('vendor'), requireActiveAccount, vendorPanelController.staffCrud.update);
-router.delete('/vendor/:id/staff/:staffId', requireAuth, requireRole('vendor'), requireActiveAccount, vendorPanelController.staffCrud.remove);
+router.post('/vendor/:id/withdraw', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.withdrawWallet);
+router.get('/vendor/:id/categories', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.categoriesCrud.list);
+router.post('/vendor/:id/categories', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.categoriesCrud.create);
+router.put('/vendor/:id/categories/:catId', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.categoriesCrud.update);
+router.delete('/vendor/:id/categories/:catId', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.categoriesCrud.remove);
+router.get('/vendor/:id/offers', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.offersCrud.list);
+router.post('/vendor/:id/offers', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.offersCrud.create);
+router.put('/vendor/:id/offers/:offerId', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.offersCrud.update);
+router.get('/vendor/:id/reviews', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.reviewsCrud.list);
+router.post('/vendor/:id/reviews/:reviewId/reply', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.reviewsCrud.reply);
+router.post('/vendor/:id/reviews/:reviewId/report', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.reviewsCrud.report);
+router.get('/vendor/:id/staff', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.staffCrud.list);
+router.post('/vendor/:id/staff', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.staffCrud.create);
+router.put('/vendor/:id/staff/:staffId', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.staffCrud.update);
+router.delete('/vendor/:id/staff/:staffId', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.staffCrud.remove);
 
 // --- Admin Governance, Roles, Settings & Audit Logs ---
 router.get('/admin/accounts', requireAuth, requireRole('admin', 'super_admin'), adminGovernanceController.listAdmins);
 router.post('/admin/accounts', requireAuth, requireRole('admin', 'super_admin'), adminGovernanceController.createAdmin);
 router.delete('/admin/accounts/:id', requireAuth, requireRole('admin', 'super_admin'), adminGovernanceController.deleteAdmin);
 router.get('/admin/audit-logs', requireAuth, requireRole('admin', 'super_admin'), adminGovernanceController.listAuditLogs);
+router.post('/admin/audit-logs', requireAuth, requireRole('admin', 'super_admin'), adminGovernanceController.createAuditLog);
 router.get('/admin/settings', requireAuth, requireRole('admin', 'super_admin'), adminGovernanceController.getSettings);
+router.get('/admin/auto-surge-status', requireAuth, requireRole('admin', 'super_admin'), adminGovernanceController.getAutoSurgeStatus);
 router.put('/admin/settings', requireAuth, requireRole('admin', 'super_admin'), adminGovernanceController.updateSettings);
+
+// --- Dynamic Ride Boundary Management Routes ---
+router.get('/boundaries/catalog', boundaryController.getCatalog);
+router.get('/boundaries/active', boundaryController.getActive);
+router.post('/boundaries/validate', boundaryController.validateRoute);
+router.get('/admin/boundaries', requireAuth, requireRole('admin', 'super_admin'), boundaryController.listAdmin);
+router.post('/admin/boundaries', requireAuth, requireRole('admin', 'super_admin'), boundaryController.createAdmin);
+router.put('/admin/boundaries/:id', requireAuth, requireRole('admin', 'super_admin'), boundaryController.updateAdmin);
+router.patch('/admin/boundaries/:id/toggle', requireAuth, requireRole('admin', 'super_admin'), boundaryController.toggleAdmin);
+router.delete('/admin/boundaries/:id', requireAuth, requireRole('admin', 'super_admin'), boundaryController.deleteAdmin);
 
 // --- Direct-to-S3 Document Upload & Admin Document Verification Routes ---
 router.post('/documents/presign', documentUploadController.presignUpload);
@@ -227,9 +258,9 @@ router.put('/admin/onboarding/:type/:id/decision', requireAuth, requireRole('adm
 // --- CMS & Support Panel Routes ---
 router.get('/cms/banners', cmsController.getBanners);
 router.get('/cms/coupons', cmsController.getCoupons);
-router.post('/support/ticket', cmsController.submitTicket);
-router.get('/support/tickets', ticketsCrud.list);
-router.put('/support/tickets/:id', ticketsCrud.update);
-router.delete('/support/tickets/:id', ticketsCrud.remove);
+router.post('/support/ticket', requireAuth, cmsController.submitTicket);
+router.get('/support/tickets', requireAuth, ticketsCrud.list);
+router.put('/support/tickets/:id', requireAuth, requireRole('admin', 'super_admin'), ticketsCrud.update);
+router.delete('/support/tickets/:id', requireAuth, ticketsCrud.remove);
 
 export default router;

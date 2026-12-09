@@ -2,6 +2,7 @@ import { io } from 'socket.io-client';
 import { API_BASE_URL } from './api';
 
 let socketInstance = null;
+let activeJoinHandler = null;
 
 export function getSocketUrl() {
   if (API_BASE_URL.startsWith('/')) {
@@ -18,7 +19,10 @@ export function getSocket() {
       autoConnect: true,
       reconnection: true,
       reconnectionAttempts: Infinity,
-      reconnectionDelay: 2000
+      reconnectionDelay: 2000,
+      auth: (cb) => {
+        cb({ token: localStorage.getItem('vride_auth_token') || '' });
+      }
     });
   }
   return socketInstance;
@@ -27,16 +31,30 @@ export function getSocket() {
 export function joinSocketRoom(payload) {
   const socket = getSocket();
   if (!socket) return;
+  const currentToken = localStorage.getItem('vride_auth_token') || '';
   if (socket.connected) {
-    socket.emit('join_room', payload);
+    if (socket._lastAuthToken !== currentToken) {
+      socket._lastAuthToken = currentToken;
+      socket.disconnect().connect();
+    } else {
+      socket.emit('join_room', payload);
+    }
+  } else {
+    socket._lastAuthToken = currentToken;
   }
-  socket.off('connect.__vride_join');
-  const onConnect = () => socket.emit('join_room', payload);
-  socket.on('connect', onConnect);
+  if (activeJoinHandler) {
+    socket.off('connect', activeJoinHandler);
+  }
+  activeJoinHandler = () => socket.emit('join_room', payload);
+  socket.on('connect', activeJoinHandler);
 }
 
 export function disconnectSocket() {
   if (socketInstance) {
+    if (activeJoinHandler) {
+      socketInstance.off('connect', activeJoinHandler);
+      activeJoinHandler = null;
+    }
     socketInstance.disconnect();
     socketInstance = null;
   }

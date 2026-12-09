@@ -1,23 +1,46 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   User, Star, ChevronRight, HelpCircle, Package,
   CreditCard, Clock, Shield, Gift, Award, Ticket,
   LogOut, Phone, MapPin, CheckCircle2, ChevronLeft,
-  Settings, ShoppingBag, Bike
+  Settings, ShoppingBag, Bike, X
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiRequest } from '../../services/api';
 
 export const ProfileScreen = ({ onNavigate }) => {
   const navigate = useNavigate();
   const { currentUser, logoutSession } = useApp();
-  const [userName] = useState(currentUser?.name || 'Sri Latha');
-  const [userPhone] = useState(currentUser?.phone || '+91 98765 43210');
+  const userName = currentUser?.name || 'Sri Latha';
+  const userPhone = currentUser?.phone || '+91 98765 43210';
+  const referralCode = `VRIDE-${(userName || 'USER').replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6) || 'USER'}99`;
+  const [rideCount, setRideCount] = useState(0);
+  const [foodCount, setFoodCount] = useState(0);
+  const [passActive, setPassActive] = useState(() => localStorage.getItem('vride_power_pass') === '1');
+  const [copiedRef, setCopiedRef] = useState(false);
   const [showReferModal, setShowReferModal] = useState(false);
   const [showPassModal, setShowPassModal] = useState(false);
   const [activeInfoModal, setActiveInfoModal] = useState(null); // 'safety' | 'rewards' | 'settings'
-  const [notifEnabled, setNotifEnabled] = useState(true);
-  const [language, setLanguage] = useState('English');
+  const [notifEnabled, setNotifEnabled] = useState(() => localStorage.getItem('vride_pref_notif') !== '0');
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [showVerifiedInfo, setShowVerifiedInfo] = useState(false);
+  const [showEditProfile, setShowEditProfile] = useState(false);
+  const [editName, setEditName] = useState(userName);
+  const [editEmail, setEditEmail] = useState(currentUser?.email || '');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [language, setLanguage] = useState(() => localStorage.getItem('vride_pref_lang') || 'English');
+
+  useEffect(() => {
+    const uid = currentUser?.id || 'usr_srilatha';
+    Promise.all([
+      apiRequest(`/rides?userId=${encodeURIComponent(uid)}`),
+      apiRequest(`/food/orders?userId=${encodeURIComponent(uid)}`)
+    ]).then(([rRes, fRes]) => {
+      if (rRes?.success && Array.isArray(rRes.rides)) setRideCount(rRes.rides.length);
+      if (fRes?.success && Array.isArray(fRes.orders)) setFoodCount(fRes.orders.length);
+    });
+  }, [currentUser?.id]);
 
   // V RIDE Profile Menu Items matching image copy 31.png
   const profileMenuItems = [
@@ -34,15 +57,9 @@ export const ProfileScreen = ({ onNavigate }) => {
       action: () => onNavigate && onNavigate('wallet')
     },
     {
-      id: 'my_rides',
-      title: 'My Rides',
-      icon: Bike,
-      action: () => onNavigate && onNavigate('rides')
-    },
-    {
       id: 'orders',
-      title: 'My Orders',
-      icon: ShoppingBag,
+      title: 'Orders & Rides History',
+      icon: Clock,
       action: () => onNavigate && onNavigate('orders')
     },
     {
@@ -130,26 +147,41 @@ export const ProfileScreen = ({ onNavigate }) => {
             </div>
 
             <button
-              onClick={() => alert('Profile details verified with government ID and phone OTP.')}
+              type="button"
+              onClick={() => {
+                setEditName(userName);
+                setEditEmail(currentUser?.email || '');
+                setShowEditProfile(true);
+              }}
               className="glass-btn-yellow px-3 py-1.5 rounded-full text-black font-black text-[10px] flex items-center gap-1 active:scale-95"
             >
-              <span>✔ VERIFIED</span>
+              <span>Edit Profile</span>
               <ChevronRight className="w-3 h-3 stroke-[3]" />
             </button>
           </div>
 
-          {/* Stats Row matching image copy 31.png */}
+          {showVerifiedInfo && (
+            <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800 flex items-center justify-between">
+              <span>Account verified via phone OTP.</span>
+              <button type="button" onClick={() => setShowVerifiedInfo(false)} className="text-emerald-700 font-black">✕</button>
+            </div>
+          )}
+
+          {/* Stats Row */}
           <div className="grid grid-cols-3 gap-2 pt-2 border-t border-gray-100 text-center">
-            <div className="p-2 rounded-2xl bg-[#FFFBE6] border border-yellow-200">
-              <span className="text-xs font-black text-black block">⭐ 4.92</span>
-              <span className="text-[9px] text-gray-600 font-bold block">My Rating</span>
+            <div
+              onClick={() => setShowVerifiedInfo(true)}
+              className="p-2 rounded-2xl bg-[#FFFBE6] border border-yellow-200 cursor-pointer"
+            >
+              <span className="text-xs font-black text-black block">✔ Active</span>
+              <span className="text-[9px] text-gray-600 font-bold block">Account Status</span>
             </div>
             <div className="p-2 rounded-2xl bg-[#FFFBE6] border border-yellow-200">
-              <span className="text-xs font-black text-black block">🛵 128</span>
+              <span className="text-xs font-black text-black block">🛵 {rideCount}</span>
               <span className="text-[9px] text-gray-600 font-bold block">Total Rides</span>
             </div>
             <div className="p-2 rounded-2xl bg-[#FFFBE6] border border-yellow-200">
-              <span className="text-xs font-black text-black block">🍲 43</span>
+              <span className="text-xs font-black text-black block">🍲 {foodCount}</span>
               <span className="text-[9px] text-gray-600 font-bold block">Food Orders</span>
             </div>
           </div>
@@ -190,12 +222,8 @@ export const ProfileScreen = ({ onNavigate }) => {
         {/* LOGOUT BUTTON */}
         <div className="pt-2">
           <button
-            onClick={async () => {
-              if (window.confirm('Are you sure you want to sign out?')) {
-                await logoutSession();
-                navigate('/login/customer', { replace: true });
-              }
-            }}
+            type="button"
+            onClick={() => setShowLogoutConfirm(true)}
             className="glass-btn-dark w-full py-3.5 rounded-2xl text-white font-black text-xs flex items-center justify-center gap-2 active:scale-95"
           >
             <LogOut className="w-4 h-4" />
@@ -204,10 +232,81 @@ export const ProfileScreen = ({ onNavigate }) => {
         </div>
       </div>
 
+      {showLogoutConfirm && (
+        <div className="fixed inset-0 z-[1100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-xs w-full p-5 space-y-3 text-center">
+            <h3 className="font-black text-sm text-gray-900">Sign Out of V RIDE?</h3>
+            <p className="text-xs text-gray-500">You will need to sign in again to book rides or order food.</p>
+            <div className="flex gap-2 pt-1">
+              <button type="button" onClick={() => setShowLogoutConfirm(false)} className="flex-1 py-2.5 rounded-xl bg-gray-100 text-xs font-bold text-gray-700">Cancel</button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setShowLogoutConfirm(false);
+                  await logoutSession();
+                  navigate('/login/customer', { replace: true });
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-red-600 text-xs font-black text-white"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showEditProfile && (
+        <div className="fixed inset-0 z-[1100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingProfile(true);
+              const res = await apiRequest('/auth/profile', {
+                method: 'PUT',
+                body: JSON.stringify({ name: editName.trim(), email: editEmail.trim() })
+              });
+              setSavingProfile(false);
+              if (res?.success && res.user) {
+                setCurrentUser((prev) => ({ ...prev, name: res.user.name, email: res.user.email }));
+                setShowEditProfile(false);
+              }
+            }}
+            className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-black text-sm text-gray-900">Edit Profile</h3>
+              <button type="button" onClick={() => setShowEditProfile(false)} className="p-1 rounded-full bg-gray-100 text-gray-600"><X className="w-4 h-4" /></button>
+            </div>
+            <div>
+              <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">Full Name</label>
+              <input type="text" required value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold" />
+            </div>
+            <div>
+              <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">Email</label>
+              <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold" />
+            </div>
+            <button type="submit" disabled={savingProfile} className="w-full py-2.5 rounded-xl bg-[#FFD000] text-black font-black text-xs">
+              {savingProfile ? 'Saving...' : 'Save Changes'}
+            </button>
+          </form>
+        </div>
+      )}
+
       {/* REFER MODAL */}
       {showReferModal && (
-        <div className="fixed inset-0 z-[1100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-3 text-center">
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget) setShowReferModal(false); }}
+          className="fixed inset-0 z-[1100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="relative bg-white rounded-3xl max-w-sm w-full p-5 space-y-3 text-center">
+            <button
+              type="button"
+              onClick={() => setShowReferModal(false)}
+              aria-label="Close referral modal"
+              className="absolute top-3.5 right-3.5 p-1.5 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600"
+            >
+              <X className="w-4 h-4" />
+            </button>
             <div className="w-14 h-14 rounded-full bg-yellow-100 text-3xl mx-auto flex items-center justify-center">
               🎁
             </div>
@@ -216,17 +315,17 @@ export const ProfileScreen = ({ onNavigate }) => {
               Share your referral code with friends and family. When they take their first ride or order food, you both get ₹50 cash in your V RIDE Wallet!
             </p>
             <div className="p-3 bg-gray-100 rounded-2xl font-mono font-black text-sm text-black">
-              VRIDE-LATHA99
+              {referralCode}
             </div>
             <button
               onClick={() => {
-                navigator.clipboard?.writeText('VRIDE-LATHA99');
-                alert('Referral link copied to clipboard!');
-                setShowReferModal(false);
+                navigator.clipboard?.writeText(referralCode);
+                setCopiedRef(true);
+                setTimeout(() => { setCopiedRef(false); setShowReferModal(false); }, 1200);
               }}
               className="glass-btn-yellow w-full py-3 rounded-2xl text-black font-black text-xs"
             >
-              Copy Referral Code
+              {copiedRef ? 'Copied!' : 'Copy Referral Code'}
             </button>
           </div>
         </div>
@@ -246,6 +345,9 @@ export const ProfileScreen = ({ onNavigate }) => {
             <div className="p-3 bg-yellow-50 border border-yellow-300 rounded-2xl text-xs font-bold text-gray-800">
               ₹99 / month · 10 Discount Coupons · Zero Surge Fare
             </div>
+            {passActive && (
+              <p className="text-xs font-black text-emerald-700">✓ V RIDE Power Pass is Active on your account</p>
+            )}
             <div className="flex gap-2">
               <button
                 onClick={() => setShowPassModal(false)}
@@ -254,10 +356,14 @@ export const ProfileScreen = ({ onNavigate }) => {
                 Close
               </button>
               <button
-                onClick={() => setShowPassModal(false)}
+                onClick={() => {
+                  const next = !passActive;
+                  setPassActive(next);
+                  localStorage.setItem('vride_power_pass', next ? '1' : '0');
+                }}
                 className="glass-btn-yellow flex-1 py-3 rounded-2xl text-black font-black text-xs"
               >
-                Activate Pass
+                {passActive ? 'Deactivate Pass' : 'Activate Pass'}
               </button>
             </div>
           </div>
@@ -273,8 +379,8 @@ export const ProfileScreen = ({ onNavigate }) => {
                 {activeInfoModal === 'safety'
                   ? 'Safety & Emergency SOS'
                   : activeInfoModal === 'rewards'
-                  ? 'My Rewards & Coupons'
-                  : 'App Settings'}
+                    ? 'My Rewards & Coupons'
+                    : 'App Settings'}
               </h3>
               <button
                 onClick={() => setActiveInfoModal(null)}
@@ -324,7 +430,10 @@ export const ProfileScreen = ({ onNavigate }) => {
                   <label className="font-bold text-gray-500 block mb-1">App Language</label>
                   <select
                     value={language}
-                    onChange={(e) => setLanguage(e.target.value)}
+                    onChange={(e) => {
+                      setLanguage(e.target.value);
+                      localStorage.setItem('vride_pref_lang', e.target.value);
+                    }}
                     className="w-full p-2.5 rounded-xl border border-gray-200 font-bold"
                   >
                     <option>English</option>
@@ -337,7 +446,10 @@ export const ProfileScreen = ({ onNavigate }) => {
                   <input
                     type="checkbox"
                     checked={notifEnabled}
-                    onChange={(e) => setNotifEnabled(e.target.checked)}
+                    onChange={(e) => {
+                      setNotifEnabled(e.target.checked);
+                      localStorage.setItem('vride_pref_notif', e.target.checked ? '1' : '0');
+                    }}
                     className="w-4 h-4 accent-black"
                   />
                 </label>

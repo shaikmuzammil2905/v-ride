@@ -5,6 +5,7 @@ import {
 import { useApp } from '../../context/AppContext';
 
 import SplashScreen from '../common/SplashScreen';
+import { LocationPickerModal } from '../common/LocationPickerModal';
 import CustomerHome from './CustomerHome';
 import RideBooking from './RideBooking';
 import ParcelBooking from './ParcelBooking';
@@ -14,7 +15,6 @@ import TrackOrder from './TrackOrder';
 import OrdersHistory from './OrdersHistory';
 import SupportScreen from './SupportScreen';
 import ProfileScreen from './ProfileScreen';
-import TravelScreen from './TravelScreen';
 import WalletScreen from './WalletScreen';
 
 export const CustomerApp = () => {
@@ -22,8 +22,11 @@ export const CustomerApp = () => {
   const [showSplash, setShowSplash] = useState(true);
 
   // Current screen state: 'home' | 'ride' | 'parcel' | 'food' | 'restaurant' | 'track' | 'orders' | 'support' | 'profile'
+  const { cartRestaurantId, locationConfirmed, setActiveRide, setActiveParcel, setActiveFoodOrder } = useApp();
   const [currentScreen, setCurrentScreen] = useState('home');
   const [selectedRestaurantId, setSelectedRestaurantId] = useState('rest_paradise');
+  const [openCartOnEnter, setOpenCartOnEnter] = useState(false);
+  const [rebookRoute, setRebookRoute] = useState(null);
 
   // Bottom Navigation tabs strictly per instructions:
   // 1. Home
@@ -64,10 +67,30 @@ export const CustomerApp = () => {
   const renderScreen = () => {
     switch (currentScreen) {
       case 'home':
-        return <CustomerHome onNavigate={setCurrentScreen} />;
+        return (
+          <CustomerHome
+            onNavigate={setCurrentScreen}
+            onSelectRestaurant={(id) => {
+              setSelectedRestaurantId(id);
+              setOpenCartOnEnter(false);
+              setCurrentScreen('restaurant');
+            }}
+            onRebookRide={(ride) => {
+              setRebookRoute(ride);
+              setCurrentScreen('ride');
+            }}
+          />
+        );
       case 'ride':
       case 'rides':
-        return <RideBooking onNavigate={setCurrentScreen} onBack={() => setCurrentScreen('home')} />;
+        return (
+          <RideBooking
+            onNavigate={setCurrentScreen}
+            onBack={() => setCurrentScreen('home')}
+            rebookRoute={rebookRoute}
+            onClearRebook={() => setRebookRoute(null)}
+          />
+        );
       case 'parcel':
         return <ParcelBooking onNavigate={setCurrentScreen} onBack={() => setCurrentScreen('home')} />;
       case 'food':
@@ -77,6 +100,12 @@ export const CustomerApp = () => {
             onBack={() => setCurrentScreen('home')}
             onSelectRestaurant={(id) => {
               setSelectedRestaurantId(id);
+              setOpenCartOnEnter(false);
+              setCurrentScreen('restaurant');
+            }}
+            onOpenCart={() => {
+              setSelectedRestaurantId(cartRestaurantId || 'rest_paradise');
+              setOpenCartOnEnter(true);
               setCurrentScreen('restaurant');
             }}
           />
@@ -85,6 +114,8 @@ export const CustomerApp = () => {
         return (
           <RestaurantDetail
             restaurantId={selectedRestaurantId}
+            autoOpenCart={openCartOnEnter}
+            onClearAutoOpenCart={() => setOpenCartOnEnter(false)}
             onBack={() => setCurrentScreen('food')}
             onNavigateToTrack={() => setCurrentScreen('track')}
           />
@@ -97,18 +128,40 @@ export const CustomerApp = () => {
           />
         );
       case 'orders':
+      case 'orders_rides':
         return (
           <OrdersHistory
+            initialFilter={currentScreen === 'orders_rides' ? 'ride' : 'all'}
             onTrackFood={() => setCurrentScreen('track')}
+            onTrackOrder={(service, order) => {
+              if (service === 'food') {
+                if (order?.raw) {
+                  setActiveFoodOrder({
+                    ...order.raw,
+                    id: order.id,
+                    restaurantName: order.raw.restaurant_name || order.title,
+                    status: order.status,
+                    total: order.amount
+                  });
+                }
+                setCurrentScreen('track');
+              } else if (service === 'ride') {
+                if (order?.raw) setActiveRide(order.raw);
+                setCurrentScreen('ride');
+              } else if (service === 'parcel') {
+                if (order?.raw) setActiveParcel(order.raw);
+                setCurrentScreen('parcel');
+              } else {
+                setCurrentScreen('orders');
+              }
+            }}
             onNavigate={setCurrentScreen}
           />
         );
       case 'support':
         return <SupportScreen onBack={() => setCurrentScreen('home')} />;
-      case 'travel':
-        return <TravelScreen onBack={() => setCurrentScreen('ride')} onNavigate={setCurrentScreen} />;
       case 'wallet':
-        return <WalletScreen />;
+        return <WalletScreen onBack={() => setCurrentScreen('home')} />;
       case 'profile':
         return <ProfileScreen onNavigate={setCurrentScreen} />;
       default:
@@ -121,8 +174,18 @@ export const CustomerApp = () => {
       {/* Animated Splash Screen on App Launch */}
       {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
 
+      {/* First-time Location Gate (GPS or Manual) */}
+      {!showSplash && !locationConfirmed && (
+        <LocationPickerModal
+          isOpen={true}
+          required={true}
+          title="Set Your Location to Continue"
+          onClose={() => { }}
+        />
+      )}
+
       {/* Standalone Native Mobile Container */}
-      <div className="w-full min-h-screen min-h-[100dvh] bg-[#f8f9fa] flex flex-col items-center justify-start relative overflow-x-hidden">
+      <div className={`w-full min-h-screen min-h-[100dvh] bg-[#f8f9fa] flex flex-col items-center justify-start relative overflow-x-hidden ${!locationConfirmed ? 'pointer-events-none select-none' : ''}`}>
         <div className="w-full max-w-md min-h-screen min-h-[100dvh] bg-white flex flex-col relative shadow-md">
           {/* Scrollable Screen Content with bottom clearance for fixed navigation */}
           <main className="flex-1 overflow-y-auto no-scrollbar relative pb-20">
@@ -141,11 +204,10 @@ export const CustomerApp = () => {
                 <button
                   key={tab.id}
                   onClick={() => handleTabClick(tab)}
-                  className={`flex flex-col items-center justify-center transition-all active:scale-95 ${
-                    active
-                      ? 'bg-[#FFD600] text-black px-4 py-1.5 rounded-2xl shadow-[0_2px_14px_rgba(255,214,0,0.4)]'
-                      : 'text-white/60 hover:text-white py-1 px-2.5'
-                  }`}
+                  className={`flex flex-col items-center justify-center transition-all active:scale-95 ${active
+                    ? 'bg-[#FFD600] text-black px-4 py-1.5 rounded-2xl shadow-[0_2px_14px_rgba(255,214,0,0.4)]'
+                    : 'text-white/60 hover:text-white py-1 px-2.5'
+                    }`}
                   aria-label={tab.label}
                 >
                   <Icon className={`w-5 h-5 ${active ? 'stroke-[2.5] text-black' : 'stroke-[1.8] text-white/80'}`} />

@@ -10,6 +10,7 @@ import CustomerLoginPage from './components/auth/CustomerLoginPage';
 import AdminLoginPage from './components/auth/AdminLoginPage';
 import PartnerLoginPage from './components/auth/PartnerLoginPage';
 import ApplicationStatusScreen from './components/auth/ApplicationStatusScreen';
+import LoginSelectionScreen from './components/auth/LoginSelectionScreen';
 import { AuthLayoutShell, getDashboardPathForRole } from './components/auth/AuthShared';
 
 const AuthLoadingScreen = () => (
@@ -154,6 +155,7 @@ export const App = () => {
           }
         />
         <Route path="/login" element={<Navigate to="/login/customer" replace />} />
+        <Route path="/portals" element={<LoginSelectionScreen />} />
 
         {/* Partner Portal (Rider & Restaurant) at /partner and /login/partner */}
         <Route

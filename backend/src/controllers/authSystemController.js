@@ -1,10 +1,18 @@
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
 import { query, withTransaction } from '../config/db.js';
 import { readS3Store } from '../config/s3Store.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'vride_jwt_secure_key_2026_hyderabad';
+export const getJwtSecret = () => {
+  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET environment variable must be configured in production.');
+  }
+  return 'vride_jwt_secure_key_2026_hyderabad';
+};
+
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
 
 const normalizePhone = (value) => {
@@ -110,7 +118,7 @@ const sanitizeAccount = async (account, dbReady = true) => {
         phone: profile.phone,
         email: profile.email,
         avatar: profile.avatar || '',
-        walletBalance: Number(profile.wallet_balance ?? 850),
+        walletBalance: Number(profile.wallet_balance ?? 0),
         savedAddresses: profile.saved_addresses || []
       };
     }
@@ -160,11 +168,12 @@ const issueToken = (account) =>
     {
       accountId: account.id,
       profileId: account.profile_id,
+      restaurantId: account.restaurant_id || account.profile_id || null,
       role: account.role,
       email: account.email,
       name: account.name
     },
-    JWT_SECRET,
+    getJwtSecret(),
     { expiresIn: JWT_EXPIRES_IN }
   );
 
@@ -195,7 +204,7 @@ export const requireAuth = async (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, getJwtSecret());
     let account = null;
     if (req.dbReady === false) {
       const store = await readS3Store();
@@ -244,6 +253,40 @@ export const requireRole = (...allowedRoles) => (req, res, next) => {
   return next();
 };
 
+export const requireSelfOrAdmin = (paramName = 'id') => (req, res, next) => {
+  if (!req.authUser) {
+    return res.status(401).json({ success: false, message: 'Authentication required.' });
+  }
+  if (req.authUser.role === 'admin' || req.authUser.role === 'super_admin') {
+    return next();
+  }
+  const targetId = req.params[paramName];
+  if (targetId !== req.authUser.id && targetId !== req.authUser.profileId) {
+    return res.status(403).json({
+      success: false,
+      message: 'Access denied. You may only access or modify your own account resource.'
+    });
+  }
+  return next();
+};
+
+export const requireVendorAccess = (paramName = 'id') => (req, res, next) => {
+  if (!req.authUser) {
+    return res.status(401).json({ success: false, message: 'Authentication required.' });
+  }
+  if (req.authUser.role === 'admin' || req.authUser.role === 'super_admin') {
+    return next();
+  }
+  const vendorRestId = req.authUser.restaurantId || req.authUser.profileId || req.authUser.id;
+  if (req.authUser.role !== 'vendor' || req.params[paramName] !== vendorRestId) {
+    return res.status(403).json({
+      success: false,
+      message: 'Access denied. You may only manage your own restaurant resource.'
+    });
+  }
+  return next();
+};
+
 // =====================================================================
 // AUTH SYSTEM CONTROLLER
 // =====================================================================
@@ -275,8 +318,8 @@ export const authSystemController = {
           loginPortal === 'customer'
             ? 'Customer Login'
             : loginPortal === 'admin'
-            ? 'Admin Login'
-            : 'V RIDE Partner Login';
+              ? 'Admin Login'
+              : 'V RIDE Partner Login';
         return res.status(403).json({
           success: false,
           message: `This account (${account.role}) cannot sign in through ${portalLabel}. Please use the correct login portal.`
@@ -303,6 +346,9 @@ export const authSystemController = {
   // POST /api/auth/register
   register: async (req, res) => {
     try {
+      if (req.dbReady === false) {
+        return res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', message: 'Database unavailable. Registration requires an active database connection.' });
+      }
       const { name, email, phone, password } = req.body;
       if (!name || !String(name).trim()) {
         return res.status(400).json({ success: false, message: 'Full name is required.' });
@@ -314,10 +360,10 @@ export const authSystemController = {
         return res.status(400).json({ success: false, message: 'Password must be at least 6 characters.' });
       }
 
-      if (email && (await findAccountByIdentifier(email))) {
+      if (email && (await findAccountByIdentifier(email, req.dbReady !== false))) {
         return res.status(409).json({ success: false, message: 'An account with this email already exists.' });
       }
-      if (phone && (await findAccountByIdentifier(phone))) {
+      if (phone && (await findAccountByIdentifier(phone, req.dbReady !== false))) {
         return res.status(409).json({ success: false, message: 'An account with this mobile number already exists.' });
       }
 
@@ -328,12 +374,12 @@ export const authSystemController = {
       const cleanPhone = phone ? String(phone).trim() : '';
       const username = cleanEmail ? cleanEmail.split('@')[0] : normalizePhone(cleanPhone);
       const passwordHash = bcrypt.hashSync(String(password), 10);
-      const savedAddresses = [{ id: 'addr_default', type: 'Home', address: 'Miyapur, Hyderabad', coords: [17.4948, 78.3578] }];
+      const savedAddresses = [];
 
       const createdAccount = await withTransaction(async (client) => {
         await client.query(
           `INSERT INTO users (id, name, phone, email, avatar, role, wallet_balance, saved_addresses)
-           VALUES ($1,$2,$3,$4,$5,'customer',250,$6::jsonb)`,
+           VALUES ($1,$2,$3,$4,$5,'customer',0,$6::jsonb)`,
           [userId, cleanName, cleanPhone, cleanEmail, 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150', JSON.stringify(savedAddresses)]
         );
         const { rows } = await client.query(
@@ -358,9 +404,155 @@ export const authSystemController = {
     }
   },
 
+  // POST /api/auth/google
+  googleLogin: async (req, res) => {
+    try {
+      if (req.dbReady === false) {
+        return res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', message: 'Database unavailable.' });
+      }
+      const { credential, accessToken, email, name, avatar, loginPortal = 'customer' } = req.body || {};
+      const configuredClientId = process.env.GOOGLE_CLIENT_ID || '';
+
+      let verifiedEmail = '';
+      let verifiedName = '';
+      let verifiedAvatar = avatar || '';
+
+      if (accessToken) {
+        const infoResp = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`);
+        if (!infoResp.ok) {
+          return res.status(401).json({ success: false, message: 'Invalid or expired Google access token.' });
+        }
+        const tokenInfo = await infoResp.json();
+        if (configuredClientId && tokenInfo.aud && tokenInfo.aud !== configuredClientId && tokenInfo.azp !== configuredClientId) {
+          return res.status(401).json({ success: false, message: 'Google client ID mismatch.' });
+        }
+
+        const profileResp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+          headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        if (!profileResp.ok) {
+          return res.status(401).json({ success: false, message: 'Unable to fetch Google account details.' });
+        }
+        const profile = await profileResp.json();
+        if (profile.email_verified === false || !profile.email) {
+          return res.status(401).json({ success: false, message: 'Google email is not verified.' });
+        }
+        verifiedEmail = String(profile.email).trim().toLowerCase();
+        verifiedName = String(profile.name || verifiedEmail.split('@')[0]).trim();
+        verifiedAvatar = profile.picture || verifiedAvatar;
+      } else if (credential) {
+        const tokenResp = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
+        if (!tokenResp.ok) {
+          return res.status(401).json({ success: false, message: 'Invalid or expired Google token.' });
+        }
+        const payload = await tokenResp.json();
+        if (configuredClientId && payload.aud !== configuredClientId) {
+          return res.status(401).json({ success: false, message: 'Google client ID mismatch.' });
+        }
+        if (payload.email_verified !== 'true' || !payload.email) {
+          return res.status(401).json({ success: false, message: 'Google email is not verified.' });
+        }
+        verifiedEmail = String(payload.email).trim().toLowerCase();
+        verifiedName = String(payload.name || verifiedEmail.split('@')[0]).trim();
+        verifiedAvatar = payload.picture || verifiedAvatar;
+      } else {
+        if (configuredClientId) {
+          return res.status(401).json({ success: false, message: 'Google sign-in token is required.' });
+        }
+        const clean = String(email || '').trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+          return res.status(400).json({ success: false, message: 'Please enter a valid Google email address.' });
+        }
+        verifiedEmail = clean;
+        verifiedName = String(name || clean.split('@')[0]).trim();
+      }
+
+      let account = await findAccountByIdentifier(verifiedEmail, true);
+      const portal = String(loginPortal || 'customer').toLowerCase();
+
+      if (portal === 'partner') {
+        if (!account) {
+          return res.status(404).json({
+            success: false,
+            message: 'No Partner account found for this Google email. Please register via Partner Onboarding first.'
+          });
+        }
+        if (!['vendor', 'rider'].includes(account.role)) {
+          return res.status(403).json({
+            success: false,
+            message: 'This email does not belong to a Partner (Restaurant or Rider) account.'
+          });
+        }
+        if (account.active === false) {
+          return res.status(403).json({ success: false, message: 'Account is disabled.' });
+        }
+      } else if (portal === 'admin') {
+        if (!account) {
+          return res.status(404).json({
+            success: false,
+            message: 'No Admin account found for this Google email.'
+          });
+        }
+        if (!['admin', 'super_admin'].includes(account.role)) {
+          return res.status(403).json({
+            success: false,
+            message: 'This email does not belong to an Admin account.'
+          });
+        }
+        if (account.active === false) {
+          return res.status(403).json({ success: false, message: 'Account is disabled.' });
+        }
+      } else if (account) {
+        if (account.role !== 'customer') {
+          return res.status(403).json({
+            success: false,
+            message: 'This email belongs to a Partner or Admin account. Please use that portal to sign in.'
+          });
+        }
+        if (account.active === false) {
+          return res.status(403).json({ success: false, message: 'Account is disabled.' });
+        }
+      } else {
+        const userId = `usr_${uuidv4().slice(0, 8)}`;
+        const authId = `auth_${uuidv4().slice(0, 8)}`;
+        const username = verifiedEmail.split('@')[0];
+        const randomHash = bcrypt.hashSync(uuidv4(), 10);
+        const safeAvatar = verifiedAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150';
+
+        account = await withTransaction(async (client) => {
+          await client.query(
+            `INSERT INTO users (id, name, phone, email, avatar, role, wallet_balance, saved_addresses)
+             VALUES ($1,$2,'',$3,$4,'customer',0,'[]'::jsonb)`,
+            [userId, verifiedName, verifiedEmail, safeAvatar]
+          );
+          const { rows } = await client.query(
+            `INSERT INTO auth_accounts (id, profile_id, name, username, email, phone, role, password_hash, active, status)
+             VALUES ($1,$2,$3,$4,$5,'','customer',$6,TRUE,'approved')
+             RETURNING *`,
+            [authId, userId, verifiedName, username, verifiedEmail, randomHash]
+          );
+          return rows[0];
+        });
+      }
+
+      const token = issueToken(account);
+      return res.json({
+        success: true,
+        token,
+        user: await sanitizeAccount(account)
+      });
+    } catch (err) {
+      console.error('Google login error:', err);
+      return res.status(500).json({ success: false, message: 'Google sign-in failed. Please try again.' });
+    }
+  },
+
   // POST /api/auth/send-otp
   sendOtp: async (req, res) => {
     try {
+      if (req.dbReady === false) {
+        return res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', message: 'Database unavailable. OTP login requires an active database connection.' });
+      }
       const { phone, loginPortal = 'customer' } = req.body;
       const phone10 = normalizePhone(phone);
       if (phone10.length !== 10) {
@@ -368,7 +560,7 @@ export const authSystemController = {
       }
 
       if (loginPortal === 'partner' || loginPortal === 'admin') {
-        const account = await findAccountByIdentifier(phone10);
+        const account = await findAccountByIdentifier(phone10, req.dbReady !== false);
         if (!account || !isPortalAllowedForRole(loginPortal, account.role)) {
           return res.status(404).json({
             success: false,
@@ -377,7 +569,7 @@ export const authSystemController = {
         }
       }
 
-      const otp = '1234';
+      const otp = String(crypto.randomInt(1000, 10000));
       const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
       await query('DELETE FROM otp_records WHERE phone10 = $1', [phone10]);
@@ -387,7 +579,11 @@ export const authSystemController = {
         ['otp_' + uuidv4().slice(0, 8), phone10, String(phone).trim(), otp, loginPortal, expiresAt]
       );
 
-      return res.json({ success: true, message: `OTP sent successfully to ${phone}`, devOtp: otp });
+      const response = { success: true, message: `OTP sent successfully to ${phone}` };
+      if (process.env.NODE_ENV !== 'production') {
+        response.devOtp = otp;
+      }
+      return res.json(response);
     } catch (err) {
       console.error('Send OTP error:', err);
       return res.status(500).json({ success: false, message: 'Failed to send OTP.' });
@@ -397,6 +593,9 @@ export const authSystemController = {
   // POST /api/auth/verify-otp
   verifyOtp: async (req, res) => {
     try {
+      if (req.dbReady === false) {
+        return res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', message: 'Database unavailable. OTP verification requires an active database connection.' });
+      }
       const { phone, otp, loginPortal = 'customer' } = req.body;
       const phone10 = normalizePhone(phone);
       if (phone10.length !== 10) {
@@ -432,12 +631,12 @@ export const authSystemController = {
         const userId = `usr_${uuidv4().slice(0, 8)}`;
         const authId = `auth_${uuidv4().slice(0, 8)}`;
         const formattedPhone = `+91 ${phone10.slice(0, 5)} ${phone10.slice(5)}`;
-        const savedAddresses = [{ id: 'addr_default', type: 'Home', address: 'Miyapur, Hyderabad', coords: [17.4948, 78.3578] }];
+        const savedAddresses = [];
 
         account = await withTransaction(async (client) => {
           await client.query(
             `INSERT INTO users (id, name, phone, email, avatar, role, wallet_balance, saved_addresses)
-             VALUES ($1,'V RIDE User',$2,'',$3,'customer',250,$4::jsonb)`,
+             VALUES ($1,'V RIDE User',$2,'',$3,'customer',0,$4::jsonb)`,
             [userId, formattedPhone, 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150', JSON.stringify(savedAddresses)]
           );
           const { rows } = await client.query(
@@ -471,17 +670,20 @@ export const authSystemController = {
   // POST /api/auth/forgot-password
   forgotPassword: async (req, res) => {
     try {
+      if (req.dbReady === false) {
+        return res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', message: 'Database unavailable. Password reset requires an active database connection.' });
+      }
       const { identifier } = req.body;
       if (!identifier || !String(identifier).trim()) {
         return res.status(400).json({ success: false, message: 'Please enter your registered email, username, or mobile number.' });
       }
 
-      const account = await findAccountByIdentifier(identifier);
+      const account = await findAccountByIdentifier(identifier, req.dbReady !== false);
       if (!account) {
         return res.status(404).json({ success: false, message: 'No account found matching that email, username, or mobile number.' });
       }
 
-      const resetCode = String(Math.floor(100000 + Math.random() * 900000));
+      const resetCode = String(crypto.randomInt(100000, 1000000));
       const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
       await query('DELETE FROM password_resets WHERE account_id = $1', [account.id]);
@@ -490,11 +692,14 @@ export const authSystemController = {
         ['rst_' + uuidv4().slice(0, 8), account.id, resetCode, expiresAt]
       );
 
-      return res.json({
+      const response = {
         success: true,
-        message: 'Password reset code generated. Enter the 6-digit code to set a new password.',
-        devResetCode: resetCode
-      });
+        message: 'Password reset code generated. Enter the 6-digit code to set a new password.'
+      };
+      if (process.env.NODE_ENV !== 'production') {
+        response.devResetCode = resetCode;
+      }
+      return res.json(response);
     } catch (err) {
       console.error('Forgot password error:', err);
       return res.status(500).json({ success: false, message: 'Failed to generate reset code.' });
@@ -504,6 +709,9 @@ export const authSystemController = {
   // POST /api/auth/reset-password
   resetPassword: async (req, res) => {
     try {
+      if (req.dbReady === false) {
+        return res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', message: 'Database unavailable. Password reset requires an active database connection.' });
+      }
       const { identifier, resetCode, newPassword } = req.body;
       if (!identifier || !resetCode || !newPassword) {
         return res.status(400).json({ success: false, message: 'Identifier, reset code, and new password are required.' });
@@ -512,7 +720,7 @@ export const authSystemController = {
         return res.status(400).json({ success: false, message: 'New password must be at least 6 characters.' });
       }
 
-      const account = await findAccountByIdentifier(identifier);
+      const account = await findAccountByIdentifier(identifier, req.dbReady !== false);
       if (!account) {
         return res.status(404).json({ success: false, message: 'Account not found.' });
       }
@@ -551,8 +759,31 @@ export const authSystemController = {
 
   // POST /api/auth/logout
   logout: async (req, res) => {
-    if (req.authUser) {
-      await logAuthAudit(req.authUser, 'User Logout', req.authUser.role);
+    let tokenUser = req.authUser || null;
+    if (!tokenUser) {
+      const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
+      if (token) {
+        try {
+          const decoded = jwt.verify(token, getJwtSecret());
+          tokenUser = {
+            id: decoded.profileId || decoded.accountId,
+            accountId: decoded.accountId,
+            role: decoded.role
+          };
+        } catch {
+          // ignore invalid token on logout
+        }
+      }
+    }
+    if (tokenUser && req.dbReady !== false) {
+      try {
+        if (tokenUser.role === 'rider' && tokenUser.id) {
+          await query('UPDATE partners SET is_online = FALSE, updated_at = NOW() WHERE id = $1', [tokenUser.id]);
+        }
+        await logAuthAudit(tokenUser, 'User Logout', tokenUser.role);
+      } catch {
+        // Ignore audit/offline write failure on logout
+      }
     }
     return res.json({ success: true, message: 'Signed out successfully.' });
   }

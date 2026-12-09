@@ -65,6 +65,11 @@ export async function initSchema() {
   }
   await pool.query(sql);
   await pool.query('ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS data_url TEXT');
+  await pool.query('ALTER TABLE payouts ADD COLUMN IF NOT EXISTS gateway_payout_id TEXT');
+  await pool.query('ALTER TABLE payouts ADD COLUMN IF NOT EXISTS utr TEXT');
+  await pool.query('ALTER TABLE payouts ADD COLUMN IF NOT EXISTS transfer_mode TEXT');
+  await pool.query('ALTER TABLE payouts ADD COLUMN IF NOT EXISTS gateway_status TEXT');
+  await pool.query('ALTER TABLE payouts ADD COLUMN IF NOT EXISTS failure_reason TEXT');
   console.log('PostgreSQL (RDS) schema initialized.');
 }
 
