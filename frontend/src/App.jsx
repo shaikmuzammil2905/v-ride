@@ -7,7 +7,7 @@ import AdminLoginPage from './components/auth/AdminLoginPage';
 import PartnerLoginPage from './components/auth/PartnerLoginPage';
 import ApplicationStatusScreen from './components/auth/ApplicationStatusScreen';
 import LoginSelectionScreen from './components/auth/LoginSelectionScreen';
-import { AuthLayoutShell, getDashboardPathForRole } from './components/auth/AuthShared';
+import { AuthLayoutShell, ResetPasswordPage, getDashboardPathForRole } from './components/auth/AuthShared';
 import { initCapacitorBridge } from './utils/capacitorBridge';
 
 const CustomerApp = lazy(() => import('./components/customer/CustomerApp'));
@@ -213,6 +213,7 @@ export const App = () => {
         />
 
         <Route path="/application-status" element={<ApplicationStatusScreen />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
 
         {/* Role-Protected Dashboards */}
         <Route

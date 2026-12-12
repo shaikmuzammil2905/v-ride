@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
 import { query, withTransaction } from '../config/db.js';
 import { readS3Store } from '../config/s3Store.js';
+import { sendPasswordResetEmail } from '../services/emailService.js';
 
 export const getJwtSecret = () => {
   if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
@@ -674,13 +675,27 @@ export const authSystemController = {
         return res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', message: 'Database unavailable. Password reset requires an active database connection.' });
       }
       const { identifier } = req.body;
-      if (!identifier || !String(identifier).trim()) {
-        return res.status(400).json({ success: false, message: 'Please enter your registered email, username, or mobile number.' });
+      const cleanEmail = String(identifier || '').trim().toLowerCase();
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Please enter your registered email address.'
+        });
       }
 
-      const account = await findAccountByIdentifier(identifier, req.dbReady !== false);
+      const { rows: emailRows } = await query(
+        `SELECT * FROM auth_accounts
+         WHERE LOWER(email) = $1
+            OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(alt_emails, '[]'::jsonb)) ae WHERE LOWER(ae) = $1)
+         LIMIT 1`,
+        [cleanEmail]
+      );
+      const account = emailRows[0];
       if (!account) {
-        return res.status(404).json({ success: false, message: 'No account found matching that email, username, or mobile number.' });
+        return res.status(404).json({
+          success: false,
+          message: 'This email address is not registered with V RIDE.'
+        });
       }
 
       const resetCode = String(crypto.randomInt(100000, 1000000));
@@ -692,12 +707,31 @@ export const authSystemController = {
         ['rst_' + uuidv4().slice(0, 8), account.id, resetCode, expiresAt]
       );
 
+      const frontendBase = (process.env.FRONTEND_URL || 'https://vridee.com').replace(/\/+$/, '');
+      const resetLink = `${frontendBase}/reset-password?email=${encodeURIComponent(cleanEmail)}&code=${encodeURIComponent(resetCode)}`;
+
+      const mailResult = await sendPasswordResetEmail({
+        to: cleanEmail,
+        name: account.name || account.username,
+        resetCode,
+        resetLink
+      });
+
+      const maskEmail = (e) => {
+        const [u, d] = String(e || '').split('@');
+        if (!d) return e;
+        return `${u.slice(0, 2)}${'*'.repeat(Math.max(2, u.length - 2))}@${d}`;
+      };
+
       const response = {
         success: true,
-        message: 'Password reset code generated. Enter the 6-digit code to set a new password.'
+        message: mailResult?.sent
+          ? `Password reset link sent to ${maskEmail(cleanEmail)}. Check your inbox (or spam folder) and click the link.`
+          : 'Password reset code generated. Enter the 6-digit code to set a new password.'
       };
       if (process.env.NODE_ENV !== 'production') {
         response.devResetCode = resetCode;
+        response.devResetLink = resetLink;
       }
       return res.json(response);
     } catch (err) {

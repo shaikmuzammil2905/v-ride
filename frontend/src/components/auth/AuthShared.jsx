@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, KeyRound, CheckCircle2, X, ShieldCheck } from 'lucide-react';
 import { authApiRequest } from '../../services/api';
 
@@ -95,7 +95,8 @@ export const ForgotPasswordModal = ({ isOpen, onClose, defaultIdentifier = '' })
 
   useEffect(() => {
     if (isOpen) {
-      setIdentifier(defaultIdentifier || '');
+      const val = String(defaultIdentifier || '').trim();
+      setIdentifier(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val) ? val : '');
     }
   }, [isOpen, defaultIdentifier]);
 
@@ -105,10 +106,15 @@ export const ForgotPasswordModal = ({ isOpen, onClose, defaultIdentifier = '' })
     e.preventDefault();
     setError('');
     setMessage('');
+    const cleanEmail = String(identifier || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Please enter your registered email address.');
+      return;
+    }
     setLoading(true);
     const res = await authApiRequest('/auth/forgot-password', {
       method: 'POST',
-      body: JSON.stringify({ identifier })
+      body: JSON.stringify({ identifier: cleanEmail })
     });
     setLoading(false);
 
@@ -184,13 +190,15 @@ export const ForgotPasswordModal = ({ isOpen, onClose, defaultIdentifier = '' })
         {step === 'request' && (
           <form onSubmit={handleRequestCode} className="space-y-3">
             <p className="text-xs text-gray-600">
-              Enter your registered email, username, or mobile number to receive a 6-digit reset code.
+              Enter your <strong>registered email address</strong> to receive a password reset link and 6-digit code.
             </p>
             <input
-              type="text"
+              type="email"
+              name="vride_reset_email"
+              autoComplete="email"
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
-              placeholder="Email, username, or mobile number"
+              placeholder="Registered email (e.g. you@gmail.com)"
               required
               className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#FFD000]"
             />
@@ -204,7 +212,7 @@ export const ForgotPasswordModal = ({ isOpen, onClose, defaultIdentifier = '' })
               disabled={loading}
               className="w-full py-2.5 rounded-xl bg-[#FFD000] hover:bg-yellow-400 text-black font-black text-xs transition"
             >
-              {loading ? 'Sending Code...' : 'Send Reset Code'}
+              {loading ? 'Sending Reset Link...' : 'Send Reset Link'}
             </button>
           </form>
         )}
@@ -225,8 +233,12 @@ export const ForgotPasswordModal = ({ isOpen, onClose, defaultIdentifier = '' })
               </label>
               <input
                 type="text"
+                name="vride_reset_otp"
+                autoComplete="one-time-code"
+                inputMode="numeric"
+                maxLength={6}
                 value={resetCode}
-                onChange={(e) => setResetCode(e.target.value)}
+                onChange={(e) => setResetCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="Enter 6-digit code"
                 required
                 className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#FFD000]"
@@ -324,6 +336,163 @@ const decodeJwtPayload = (token) => {
   } catch {
     return null;
   }
+};
+
+export const ResetPasswordPage = () => {
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const emailParam = (searchParams.get('email') || '').trim();
+  const codeParam = (searchParams.get('code') || '').trim();
+
+  const [email, setEmail] = useState(emailParam);
+  const [resetCode, setResetCode] = useState(codeParam);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError('Invalid or missing registered email.');
+      return;
+    }
+    if (!resetCode || resetCode.length !== 6) {
+      setError('Invalid or missing 6-digit reset code.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+
+    setLoading(true);
+    const res = await authApiRequest('/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({
+        identifier: email.trim().toLowerCase(),
+        resetCode: resetCode.trim(),
+        newPassword
+      })
+    });
+    setLoading(false);
+
+    if (!res?.success) {
+      setError(res?.message || 'Reset link is invalid or expired.');
+      return;
+    }
+    setDone(true);
+  };
+
+  return (
+    <AuthLayoutShell
+      title="RESET PASSWORD"
+      subtitle="Set a new password for your V RIDE account"
+      badge="Security"
+      showBack={false}
+    >
+      {done ? (
+        <div className="text-center space-y-4 py-2">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
+            <CheckCircle2 className="w-6 h-6" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="font-black text-base text-gray-900">Password Updated!</h2>
+            <p className="text-xs text-gray-600">
+              Your password has been reset. You can now sign in with your new password.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/login/customer', { replace: true })}
+            className="w-full py-3 rounded-2xl bg-[#FFD000] hover:bg-yellow-400 text-black font-black text-xs shadow-sm transition cursor-pointer"
+          >
+            Go to Login →
+          </button>
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-3.5">
+          <div>
+            <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">
+              Registered Email
+            </label>
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              readOnly={Boolean(emailParam)}
+              required
+              className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-semibold text-gray-900 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-[#FFD000]"
+            />
+          </div>
+          {!codeParam && (
+            <div>
+              <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">
+                6-Digit Reset Code
+              </label>
+              <input
+                type="text"
+                autoComplete="one-time-code"
+                inputMode="numeric"
+                maxLength={6}
+                value={resetCode}
+                onChange={(e) => setResetCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="Enter 6-digit code"
+                required
+                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#FFD000]"
+              />
+            </div>
+          )}
+          <div>
+            <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">
+              New Password
+            </label>
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Minimum 6 characters"
+              required
+              className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#FFD000]"
+            />
+          </div>
+          <div>
+            <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">
+              Confirm New Password
+            </label>
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Re-enter new password"
+              required
+              className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#FFD000]"
+            />
+          </div>
+          {error && (
+            <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-[11px] text-red-700 font-bold">
+              {error}
+            </div>
+          )}
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full py-3 rounded-2xl bg-[#FFD000] hover:bg-yellow-400 text-black font-black text-xs shadow-md transition cursor-pointer"
+          >
+            {loading ? 'Updating Password...' : 'Reset Password'}
+          </button>
+        </form>
+      )}
+    </AuthLayoutShell>
+  );
 };
 
 export const GoogleSignInButton = ({
