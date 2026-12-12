@@ -135,8 +135,8 @@ export const riderPanelController = {
         query("SELECT *, 'ride' AS job_type FROM rides WHERE status IN ('searching', 'pending') ORDER BY created_at DESC LIMIT 20"),
         query("SELECT *, 'parcel' AS job_type FROM parcels WHERE status IN ('searching', 'pending') ORDER BY created_at DESC LIMIT 20"),
         query("SELECT *, 'food' AS job_type FROM food_orders WHERE status IN ('ready_for_pickup', 'ready') AND partner_id IS NULL ORDER BY created_at DESC LIMIT 20"),
-        query("SELECT *, 'ride' AS job_type FROM rides WHERE (partner_id = $1 OR assigned_rider_id = $1) AND status IN ('accepted', 'arrived_at_pickup', 'in_progress') ORDER BY updated_at DESC LIMIT 1", [riderId]),
-        query("SELECT *, 'parcel' AS job_type FROM parcels WHERE partner_id = $1 AND status IN ('accepted', 'arrived_at_pickup', 'in_transit', 'in_progress') ORDER BY updated_at DESC LIMIT 1", [riderId]),
+        query("SELECT *, 'ride' AS job_type FROM rides WHERE (partner_id = $1 OR assigned_rider_id = $1) AND status IN ('accepted', 'arrived_at_pickup', 'in_progress', 'arrived_at_drop') ORDER BY updated_at DESC LIMIT 1", [riderId]),
+        query("SELECT *, 'parcel' AS job_type FROM parcels WHERE partner_id = $1 AND status IN ('accepted', 'arrived_at_pickup', 'in_transit', 'in_progress', 'arrived_at_drop') ORDER BY updated_at DESC LIMIT 1", [riderId]),
         query("SELECT *, 'food' AS job_type FROM food_orders WHERE (partner_id = $1 OR assigned_rider_id = $1) AND status IN ('accepted_by_rider', 'picked_up', 'arriving') ORDER BY updated_at DESC LIMIT 1", [riderId]),
         query('SELECT * FROM transactions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50', [riderId]),
         query('SELECT * FROM payouts WHERE partner_id = $1 OR partner_name = $2 ORDER BY created_at DESC LIMIT 20', [riderId, rider.name]),
@@ -217,6 +217,7 @@ export const riderPanelController = {
           assignedJob,
           activeBoundary,
           riderCommissionPct,
+          paymentQrUrl: cfgRes.rows[0]?.value?.paymentQrUrl || '',
           transactions: txRes.rows,
           payouts: payoutRes.rows,
           supportTickets: ticketRes.rows,
@@ -448,7 +449,7 @@ export const riderPanelController = {
     try {
       const { jobId } = req.params;
       const { jobType = 'ride', stage } = req.body;
-      const allowedStages = ['arrived_at_pickup', 'in_progress', 'picked_up', 'arriving', 'delivered', 'completed', 'cancelled'];
+      const allowedStages = ['arrived_at_pickup', 'in_progress', 'arrived_at_drop', 'picked_up', 'arriving', 'delivered', 'completed', 'cancelled'];
       if (!allowedStages.includes(stage)) {
         return res.status(400).json({ success: false, message: 'Invalid job stage transition' });
       }
@@ -695,7 +696,11 @@ export const riderPanelController = {
         } else if (jobType === 'parcel') {
           await client.query("UPDATE parcels SET status = 'delivered', updated_at = NOW() WHERE id = $1", [jobId]);
         } else {
-          await client.query("UPDATE rides SET status = 'completed', earnings = $1, payment_mode = $2, updated_at = NOW() WHERE id = $3", [netEarnings, isCashTrip ? 'Cash' : (existingJob.payment_method || paymentMode), jobId]);
+          const finalPayMethod = isCashTrip ? 'CASH' : effectivePayMode;
+          await client.query(
+            "UPDATE rides SET status = 'completed', earnings = $1, payment_mode = $2, payment_method = $2, updated_at = NOW() WHERE id = $3",
+            [netEarnings, finalPayMethod, jobId]
+          );
         }
 
         const txId = 'tx_' + uuidv4().slice(0, 8);
@@ -901,17 +906,49 @@ export const vendorPanelController = {
   updateSettings: async (req, res) => {
     try {
       const restId = req.params.id || 'rest_paradise';
-      const { isOpen, pauseOrders, operatingHours, prepTime } = req.body;
+      const { isOpen, pauseOrders, operatingHours, prepTime, address, area, city, gps } = req.body;
+
+      let resolvedArea = area ? String(area).trim() : null;
+      let resolvedCity = city ? String(city).trim() : null;
+      const cleanAddress = address !== undefined && address !== null ? String(address).trim() : null;
+
+      if (cleanAddress && !resolvedArea && !resolvedCity) {
+        const parts = cleanAddress.split(',').map((p) => p.trim()).filter(Boolean);
+        if (parts.length === 1) {
+          resolvedArea = parts[0];
+          resolvedCity = parts[0];
+        } else if (parts.length >= 2) {
+          resolvedArea = parts[0];
+          // Pick city (skip trailing state/pincode/country if present)
+          const nonPinParts = parts.filter((p) => !/^\d{6}$/.test(p) && !/^india$/i.test(p));
+          resolvedCity = nonPinParts.length >= 2 ? nonPinParts[1] : nonPinParts[0];
+        }
+      }
+
       const { rows } = await query(
         `UPDATE restaurants
          SET is_open = COALESCE($1, is_open),
              pause_orders = COALESCE($2, pause_orders),
              operating_hours = COALESCE($3, operating_hours),
              prep_time = COALESCE($4, prep_time),
+             address = COALESCE($5, address),
+             area = COALESCE($6, area),
+             city = COALESCE($7, city),
+             gps = COALESCE($8::jsonb, gps),
              updated_at = NOW()
-         WHERE id = $5
+         WHERE id = $9
          RETURNING *`,
-        [isOpen ?? null, pauseOrders ?? null, operatingHours || null, prepTime || null, restId]
+        [
+          isOpen ?? null,
+          pauseOrders ?? null,
+          operatingHours || null,
+          prepTime || null,
+          cleanAddress || null,
+          resolvedArea || null,
+          resolvedCity || null,
+          gps && typeof gps === 'object' ? JSON.stringify(gps) : null,
+          restId
+        ]
       );
       return res.json({ success: true, data: rows[0] || { id: restId, ...req.body } });
     } catch (err) {

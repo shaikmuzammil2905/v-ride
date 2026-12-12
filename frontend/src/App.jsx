@@ -1,17 +1,21 @@
-import React from 'react';
+import React, { Suspense, lazy, useEffect, useRef } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { ShieldAlert, LogOut, ArrowRight } from 'lucide-react';
 import { useApp } from './context/AppContext';
-import CustomerApp from './components/customer/CustomerApp';
-import RiderPanel from './components/rider/RiderPanel';
-import VendorPanel from './components/vendor/VendorPanel';
-import AdminDashboard from './components/admin/AdminDashboard';
 import CustomerLoginPage from './components/auth/CustomerLoginPage';
 import AdminLoginPage from './components/auth/AdminLoginPage';
 import PartnerLoginPage from './components/auth/PartnerLoginPage';
 import ApplicationStatusScreen from './components/auth/ApplicationStatusScreen';
 import LoginSelectionScreen from './components/auth/LoginSelectionScreen';
 import { AuthLayoutShell, getDashboardPathForRole } from './components/auth/AuthShared';
+import { initCapacitorBridge } from './utils/capacitorBridge';
+
+const CustomerApp = lazy(() => import('./components/customer/CustomerApp'));
+const RiderPanel = lazy(() => import('./components/rider/RiderPanel'));
+const VendorPanel = lazy(() => import('./components/vendor/VendorPanel'));
+const AdminDashboard = lazy(() => import('./components/admin/AdminDashboard'));
+
+const APP_MODE = import.meta.env.VITE_APP_MODE || 'web'; // 'web' | 'customer' | 'partner'
 
 const AuthLoadingScreen = () => (
   <div className="min-h-screen bg-[#10151F] flex flex-col items-center justify-center p-4 text-white">
@@ -50,7 +54,7 @@ const UnauthorizedScreen = () => {
 
   const handleSwitchAccount = async () => {
     await logoutSession();
-    navigate('/', { replace: true });
+    navigate(APP_MODE === 'partner' ? '/partner' : '/', { replace: true });
   };
 
   return (
@@ -105,7 +109,8 @@ const RootEntry = () => {
   if (portal === 'partner') return <Navigate to="/partner" replace />;
   if (portal === 'rider') return <Navigate to="/rider" replace />;
   if (portal === 'vendor' || portal === 'restaurant') return <Navigate to="/vendor" replace />;
-  if (portal === 'admin') return <Navigate to="/admin" replace />;
+  if (portal === 'admin' && APP_MODE === 'web') return <Navigate to="/admin" replace />;
+  if (APP_MODE === 'partner') return <Navigate to="/partner" replace />;
   return (
     <ProtectedRoute allowedRoles={['customer']} loginPath="/login/customer">
       <CustomerApp />
@@ -124,7 +129,25 @@ const GuestOrRedirect = ({ expectedRoles, children }) => {
 
 export const App = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { logoutSession } = useApp();
+  const pathnameRef = useRef(location.pathname);
+
+  useEffect(() => {
+    pathnameRef.current = location.pathname;
+  }, [location.pathname]);
+
+  useEffect(() => {
+    let cleanup = () => {};
+    initCapacitorBridge({
+      navigate,
+      getPathname: () => pathnameRef.current,
+      appMode: APP_MODE
+    }).then((fn) => {
+      cleanup = fn;
+    });
+    return () => cleanup();
+  }, [navigate]);
 
   const handleLogout = async (redirectPath = '/') => {
     await logoutSession();
@@ -133,6 +156,7 @@ export const App = () => {
 
   return (
     <div className="min-h-screen bg-[#f8f9fa] flex flex-col font-sans select-none overflow-x-hidden">
+      <Suspense fallback={<AuthLoadingScreen />}>
       <Routes>
         {/* Main Website / Customer App directly at / */}
         <Route path="/" element={<RootEntry />} />
@@ -220,6 +244,7 @@ export const App = () => {
         <Route path="/unauthorized" element={<UnauthorizedScreen />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
     </div>
   );
 };

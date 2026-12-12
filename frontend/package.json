@@ -6,9 +6,21 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:customer": "node scripts/cap-android.mjs customer --build-only",
+    "build:partner": "node scripts/cap-android.mjs partner --build-only",
+    "cap:sync:customer": "node scripts/cap-android.mjs customer",
+    "cap:sync:partner": "node scripts/cap-android.mjs partner"
   },
   "dependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/geolocation": "^9.0.0",
+    "@capacitor/keyboard": "^9.0.0",
+    "@capacitor/preferences": "^9.0.2",
+    "@capacitor/push-notifications": "^9.0.2",
+    "@capacitor/status-bar": "^9.0.2",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
@@ -26,5 +38,8 @@
     "tailwind-merge": "^2.6.0",
     "tailwindcss": "^3.4.17",
     "vite": "^6.1.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.1.1"
   }
 }

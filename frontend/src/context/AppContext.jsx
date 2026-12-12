@@ -74,6 +74,7 @@ export const AppProvider = ({ children }) => {
     setCartItems([]);
     setLocationConfirmed(false);
     setSelectedLocationState('Select Location');
+    localStorage.removeItem('vride_location_confirmed');
   }, []);
 
   useEffect(() => {
@@ -120,8 +121,14 @@ export const AppProvider = ({ children }) => {
     return saved ? JSON.parse(saved) : DEFAULT_HYDERABAD_DATA.partner;
   });
 
-  // Customer selected location (always asked on app open; shared across Home, Rides, Food, Parcel)
-  const [locationConfirmed, setLocationConfirmed] = useState(false);
+  // Customer selected location (persisted across page refreshes; cleared on logout)
+  const [locationConfirmed, setLocationConfirmed] = useState(() => {
+    const savedLoc = localStorage.getItem('vride_selected_location');
+    return (
+      localStorage.getItem('vride_location_confirmed') === '1' &&
+      Boolean(savedLoc && savedLoc !== 'Select Location')
+    );
+  });
   const [selectedLocation, setSelectedLocationState] = useState(() => {
     return localStorage.getItem('vride_selected_location') || 'Select Location';
   });

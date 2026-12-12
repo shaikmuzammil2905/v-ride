@@ -24,6 +24,8 @@ export const RiderPanel = ({ onLogout }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [workflowMode, setWorkflowMode] = useState(null); // null | 'incoming' | 'ride_progress' | 'food_delivery' | 'completed'
   const [activeJob, setActiveJob] = useState(null);
+  const [isRideMinimized, setIsRideMinimized] = useState(false);
+  const [paymentQrUrl, setPaymentQrUrl] = useState('');
   const [chatMessages, setChatMessages] = useState([]);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [incomingCallAlert, setIncomingCallAlert] = useState(null);
@@ -163,6 +165,7 @@ export const RiderPanel = ({ onLogout }) => {
     return {
       id: raw.id,
       jobType,
+      status: raw.status || raw.raw?.status || 'accepted',
       orderCode: raw.orderCode || String(raw.id || '').slice(-6).toUpperCase(),
       pickupTitle: raw.pickupTitle || raw.pickup_location || raw.pickup_address || raw.restaurant_name || 'Pickup Point',
       pickupAddress: raw.pickupAddress || raw.pickup_location || raw.pickup_address || raw.restaurant_name || 'Hyderabad',
@@ -258,10 +261,17 @@ export const RiderPanel = ({ onLogout }) => {
               .filter((j) => !rejectedJobIds.includes(j.id))
           );
         }
+        if (d.paymentQrUrl !== undefined) {
+          setPaymentQrUrl(d.paymentQrUrl || '');
+        }
         if (d.assignedJob) {
           const normAssigned = normalizeAvailableJob(d.assignedJob);
           const targetMode = normAssigned.jobType === 'food' ? 'food_delivery' : 'ride_progress';
-          setActiveJob((prev) => prev || normAssigned);
+          setActiveJob((prev) =>
+            prev && prev.id === normAssigned.id
+              ? { ...prev, ...normAssigned }
+              : prev || normAssigned
+          );
           setWorkflowMode((prev) => prev || targetMode);
         }
         if (Array.isArray(d.transactions)) {
@@ -399,6 +409,7 @@ export const RiderPanel = ({ onLogout }) => {
       const normalized = normalizeAvailableJob(payload.job);
       setAvailableJobs((prev) => prev.filter((j) => j.id !== normalized.id));
       setActiveJob(normalized);
+      setIsRideMinimized(false);
       setWorkflowMode(normalized.jobType === 'food' ? 'food_delivery' : 'ride_progress');
       showToast(`Assigned new ${normalized.jobType} job (#${normalized.id})!`);
     };
@@ -670,6 +681,7 @@ export const RiderPanel = ({ onLogout }) => {
       return;
     }
     setAvailableJobs((prev) => prev.filter((j) => j.id !== activeJob.id));
+    setIsRideMinimized(false);
     setWorkflowMode(activeJob.jobType === 'food' ? 'food_delivery' : 'ride_progress');
   };
 
@@ -1231,8 +1243,34 @@ export const RiderPanel = ({ onLogout }) => {
 
         {/* Main Content */}
         <main className="flex-1 max-w-4xl w-full mx-auto pb-24 md:pb-8">
+          {/* Compact Ongoing Ride Banner when minimized to Home / other tabs */}
+          {isRideMinimized && activeJob && (workflowMode === 'ride_progress' || workflowMode === 'food_delivery') && (
+            <div className="px-4 pt-3">
+              <button
+                type="button"
+                onClick={() => setIsRideMinimized(false)}
+                className="w-full p-3 rounded-2xl bg-[#10151F] text-white border border-[#FFD000]/60 shadow-md flex items-center justify-between gap-3 cursor-pointer hover:bg-gray-900 transition"
+              >
+                <div className="flex items-center gap-2.5 min-w-0 text-left">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-[#FFD000] block">
+                      Ongoing {activeJob.jobType === 'food' ? 'Food Delivery' : activeJob.jobType === 'parcel' ? 'Parcel' : 'Ride'} · ₹{activeJob.fare}
+                    </span>
+                    <span className="text-xs font-bold text-gray-200 truncate block">
+                      {activeJob.pickupTitle} → {activeJob.dropTitle}
+                    </span>
+                  </div>
+                </div>
+                <span className="px-3 py-1.5 rounded-xl bg-[#FFD000] text-black font-black text-[11px] shrink-0">
+                  Resume →
+                </span>
+              </button>
+            </div>
+          )}
+
           {/* WORKFLOW SCREENS (Pages 5, 6, 7, 8) */}
-          {workflowMode === 'incoming' && activeJob && (
+          {!isRideMinimized && workflowMode === 'incoming' && activeJob && (
             <div className="p-4">
               <IncomingRequestScreen
                 job={activeJob}
@@ -1242,11 +1280,13 @@ export const RiderPanel = ({ onLogout }) => {
             </div>
           )}
 
-          {workflowMode === 'ride_progress' && activeJob && (
+          {!isRideMinimized && workflowMode === 'ride_progress' && activeJob && (
             <div className="p-4">
               <RideInProgressScreen
                 job={activeJob}
                 riderCoords={liveGps?.active && Number.isFinite(liveGps.lat) ? [liveGps.lat, liveGps.lng] : null}
+                paymentQrUrl={paymentQrUrl}
+                onMinimize={() => setIsRideMinimized(true)}
                 onComplete={handleCompleteWorkflow}
                 onCancel={handleCancelActiveJob}
                 chatMessages={chatMessages.filter((m) => m.jobId === activeJob?.id)}
@@ -1331,7 +1371,7 @@ export const RiderPanel = ({ onLogout }) => {
           )}
 
           {/* DEDICATED SUB-PAGES (Documents, Vehicle, Bank, Ratings, Settings, Support, Demand, Earnings, Job Details) */}
-          {!workflowMode && selectedHistoryItem && (
+          {(!workflowMode || isRideMinimized) && selectedHistoryItem && (
             <div className="p-4 space-y-4">
               <button
                 type="button"
@@ -1411,7 +1451,7 @@ export const RiderPanel = ({ onLogout }) => {
             </div>
           )}
 
-          {!workflowMode && !selectedHistoryItem && profileModal && (
+          {(!workflowMode || isRideMinimized) && !selectedHistoryItem && profileModal && (
             <div className="p-4 space-y-4">
               <button
                 type="button"
@@ -2238,7 +2278,7 @@ export const RiderPanel = ({ onLogout }) => {
           )}
 
           {/* PAGE 1 – HOME DASHBOARD */}
-          {!workflowMode && !selectedHistoryItem && !profileModal && activeTab === 'home' && (
+          {(!workflowMode || isRideMinimized) && !selectedHistoryItem && !profileModal && activeTab === 'home' && (
             <div className="p-4 space-y-4">
               {/* Rider Hero + 4 KPI Tiles */}
               <div className="bg-[#10151F] text-white p-4 sm:p-5 rounded-3xl shadow-lg space-y-4">
@@ -2466,7 +2506,7 @@ export const RiderPanel = ({ onLogout }) => {
           )}
 
           {/* PAGE 2 – WALLET */}
-          {!workflowMode && !selectedHistoryItem && !profileModal && activeTab === 'wallet' && (
+          {(!workflowMode || isRideMinimized) && !selectedHistoryItem && !profileModal && activeTab === 'wallet' && (
             <div className="p-4 space-y-4">
               <h1 className="text-lg font-black text-gray-900">Wallet</h1>
 
@@ -2607,7 +2647,7 @@ export const RiderPanel = ({ onLogout }) => {
           )}
 
           {/* PAGE 3 – HISTORY */}
-          {!workflowMode && !selectedHistoryItem && !profileModal && activeTab === 'history' && (
+          {(!workflowMode || isRideMinimized) && !selectedHistoryItem && !profileModal && activeTab === 'history' && (
             <div className="p-4 space-y-4">
               <h1 className="text-lg font-black text-gray-900">History</h1>
 
@@ -2714,7 +2754,7 @@ export const RiderPanel = ({ onLogout }) => {
           )}
 
           {/* PAGE 4 – PROFILE */}
-          {!workflowMode && !selectedHistoryItem && !profileModal && activeTab === 'profile' && (() => {
+          {(!workflowMode || isRideMinimized) && !selectedHistoryItem && !profileModal && activeTab === 'profile' && (() => {
             const primaryBank = savedBanks.find((b) => b.isPrimary) || savedBanks[0] || null;
             const bankSub = primaryBank?.bankName
               ? `${primaryBank.bankName}${primaryBank.accountNumber ? ` · •••• ${String(primaryBank.accountNumber).slice(-4)}` : ''}`

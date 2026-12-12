@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Home, ClipboardList, UtensilsCrossed, Wallet, User,
   ChevronRight, Plus, Search, Phone, MessageSquare, ArrowLeft,
@@ -13,7 +13,7 @@ import {
   VendorReviewsView,
   VendorSupportView
 } from './VendorSubViews';
-import { apiRequest, uploadMediaToS3, detectCurrentGpsWithAddress } from '../../services/api';
+import { apiRequest, strictApiRequest, uploadMediaToS3, detectCurrentGpsWithAddress } from '../../services/api';
 import { getSocket, joinSocketRoom } from '../../services/socket';
 import { useApp } from '../../context/AppContext';
 
@@ -22,6 +22,9 @@ export const VendorPanel = ({ onLogout }) => {
   const resolvedRestaurantId = authUser?.restaurant_id || authUser?.restaurantId || authUser?.id || 'rest_paradise';
   const [activeTab, setActiveTab] = useState('home'); // 'home' | 'orders' | 'menu' | 'wallet' | 'profile'
   const [subPage, setSubPage] = useState(null); // null | 'order_detail' | 'item_form' | 'reports' | 'settings' | 'bank' | 'staff' | 'offers' | 'reviews' | 'support'
+  const subPageRef = useRef(subPage);
+  subPageRef.current = subPage;
+  const [savingLocation, setSavingLocation] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [period, setPeriod] = useState('Today');
   const [commissionRate, setCommissionRate] = useState(0.15);
@@ -132,6 +135,7 @@ export const VendorPanel = ({ onLogout }) => {
     { id: 'c3', name: 'Chinese', enabled: true }
   ]);
   const [newCategoryName, setNewCategoryName] = useState('');
+  const [addingCategory, setAddingCategory] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
@@ -184,7 +188,12 @@ export const VendorPanel = ({ onLogout }) => {
             setCommissionRate(Number(res.data.commissionRate));
           }
           if (res.data.restaurant) {
-            setRestaurant((prev) => ({ ...prev, ...res.data.restaurant, id: resolvedRestaurantId }));
+            setRestaurant((prev) => ({
+              ...prev,
+              ...res.data.restaurant,
+              address: subPageRef.current === 'settings' ? prev.address : res.data.restaurant.address,
+              id: resolvedRestaurantId
+            }));
             const bd = res.data.restaurant.bankDetails || {};
             const listFromBd = Array.isArray(bd.accounts)
               ? bd.accounts
@@ -1345,31 +1354,95 @@ export const VendorPanel = ({ onLogout }) => {
                     </div>
                     <input type="checkbox" checked={restaurant.isOpen} onChange={handleToggleOpen} className="w-5 h-5 accent-emerald-600" />
                   </div>
-                  <div className="p-4 flex items-center justify-between gap-3">
-                    <div className="flex-1">
-                      <span className="font-black text-xs block">Restaurant Address & GPS</span>
+                  <div className="p-4 space-y-2">
+                    <span className="font-black text-xs block">Restaurant Address & GPS</span>
+                    <div className="flex items-center gap-2">
                       <input
                         type="text"
                         value={restaurant.address}
                         onChange={(e) => setRestaurant((p) => ({ ...p, address: e.target.value }))}
-                        className="mt-1 w-full text-[11px] text-gray-700 font-semibold border border-gray-200 rounded-lg px-2.5 py-1.5"
+                        placeholder="Enter area, city, state..."
+                        className="flex-1 text-[11px] text-gray-700 font-semibold border border-gray-200 rounded-lg px-2.5 py-2"
                       />
+                      <button
+                        type="button"
+                        disabled={savingLocation}
+                        onClick={async () => {
+                          const cleanAddr = String(restaurant.address || '').trim();
+                          if (!cleanAddr) {
+                            showToast('Please enter a restaurant address');
+                            return;
+                          }
+                          setSavingLocation(true);
+                          try {
+                            const targetId = resolvedRestaurantId || restaurant.id;
+                            const res = await strictApiRequest(`/vendor/${targetId}/settings`, {
+                              method: 'PUT',
+                              body: JSON.stringify({ address: cleanAddr })
+                            });
+                            if (!res?.success) {
+                              showToast(res?.message || 'Failed to save address');
+                              return;
+                            }
+                            if (res.data) {
+                              setRestaurant((p) => ({
+                                ...p,
+                                address: res.data.address || cleanAddr,
+                                city: res.data.city ?? p.city,
+                                area: res.data.area ?? p.area
+                              }));
+                            }
+                            showToast('Restaurant address saved!');
+                          } finally {
+                            setSavingLocation(false);
+                          }
+                        }}
+                        className="px-3 py-2 rounded-xl bg-gray-900 text-white font-black text-[10px] shrink-0 disabled:opacity-50"
+                      >
+                        {savingLocation ? 'Saving...' : 'Save'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingLocation}
+                        onClick={async () => {
+                          setSavingLocation(true);
+                          try {
+                            const gps = await detectCurrentGpsWithAddress();
+                            if (!gps?.address || !gps?.lat || !gps?.lng) {
+                              showToast(gps?.notice || 'Could not detect GPS location');
+                              return;
+                            }
+                            const targetId = resolvedRestaurantId || restaurant.id;
+                            const res = await strictApiRequest(`/vendor/${targetId}/settings`, {
+                              method: 'PUT',
+                              body: JSON.stringify({
+                                address: gps.address,
+                                area: gps.area || '',
+                                city: gps.city || '',
+                                gps: { lat: gps.lat, lng: gps.lng }
+                              })
+                            });
+                            if (!res?.success) {
+                              showToast(res?.message || 'Failed to save GPS location');
+                              return;
+                            }
+                            setRestaurant((p) => ({
+                              ...p,
+                              address: res.data?.address || gps.address,
+                              area: res.data?.area || gps.area || p.area,
+                              city: res.data?.city || gps.city || p.city,
+                              gps: { lat: gps.lat, lng: gps.lng }
+                            }));
+                            showToast(`GPS Address saved (${gps.city || gps.lat}, ${gps.lng})`);
+                          } finally {
+                            setSavingLocation(false);
+                          }
+                        }}
+                        className="px-3 py-2 rounded-xl bg-[#FFD000] text-black font-black text-[10px] shrink-0 disabled:opacity-50"
+                      >
+                        Auto GPS
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const gps = await detectCurrentGpsWithAddress();
-                        setRestaurant((p) => ({ ...p, address: gps.address, gps: { lat: gps.lat, lng: gps.lng } }));
-                        await apiRequest(`/vendor/${restaurant.id}/settings`, {
-                          method: 'PUT',
-                          body: JSON.stringify({ address: gps.address, gps: { lat: gps.lat, lng: gps.lng } })
-                        });
-                        showToast(`GPS Address updated (${gps.lat}, ${gps.lng})`);
-                      }}
-                      className="px-3 py-2 rounded-xl bg-[#FFD000] text-black font-black text-[10px] shrink-0"
-                    >
-                      Auto GPS
-                    </button>
                   </div>
                   <div className="p-4 flex items-center justify-between gap-3">
                     <div className="flex-1">
@@ -1741,19 +1814,33 @@ export const VendorPanel = ({ onLogout }) => {
                     onSubmit={async (e) => {
                       e.preventDefault();
                       const cleanName = newCategoryName.trim();
-                      if (!cleanName) return;
-                      const res = await apiRequest(`/vendor/${restaurant.id}/categories`, {
-                        method: 'POST',
-                        body: JSON.stringify({ name: cleanName, sortOrder: categories.length, active: true })
-                      });
-                      if (res && !res.success) {
-                        showToast(res.message || 'Failed to add category');
+                      if (!cleanName) {
+                        showToast('Please enter a category name');
                         return;
                       }
-                      const created = res?.data || { id: 'c_' + Date.now(), name: cleanName, active: true };
-                      setCategories((p) => [...p, { id: created.id, name: created.name, enabled: created.active !== false }]);
-                      setNewCategoryName('');
-                      showToast(`Category "${created.name}" added!`);
+                      if (categories.some((c) => c.name.trim().toLowerCase() === cleanName.toLowerCase())) {
+                        showToast(`Category "${cleanName}" already exists`);
+                        return;
+                      }
+                      if (addingCategory) return;
+                      setAddingCategory(true);
+                      try {
+                        const targetId = resolvedRestaurantId || restaurant.id;
+                        const res = await strictApiRequest(`/vendor/${targetId}/categories`, {
+                          method: 'POST',
+                          body: JSON.stringify({ name: cleanName, sortOrder: categories.length, active: true })
+                        });
+                        if (!res?.success || !res?.data) {
+                          showToast(res?.message || 'Failed to add category');
+                          return;
+                        }
+                        const created = res.data;
+                        setCategories((p) => [...p, { id: created.id, name: created.name, enabled: created.active !== false }]);
+                        setNewCategoryName('');
+                        showToast(`Category "${created.name}" added!`);
+                      } finally {
+                        setAddingCategory(false);
+                      }
                     }}
                     className="flex gap-2"
                   >
@@ -1766,9 +1853,10 @@ export const VendorPanel = ({ onLogout }) => {
                     />
                     <button
                       type="submit"
-                      className="px-3.5 py-2 rounded-xl bg-[#FFD000] text-black font-black text-xs shrink-0"
+                      disabled={addingCategory}
+                      className="px-3.5 py-2 rounded-xl bg-[#FFD000] text-black font-black text-xs shrink-0 disabled:opacity-50"
                     >
-                      + Add Category
+                      {addingCategory ? 'Adding...' : '+ Add Category'}
                     </button>
                   </form>
                   {categories.map((c) => (
@@ -1777,9 +1865,15 @@ export const VendorPanel = ({ onLogout }) => {
                       <button
                         type="button"
                         onClick={async () => {
-                          const res = await apiRequest(`/vendor/${restaurant.id}/categories/${c.id}`, { method: 'DELETE' });
-                          if (res && !res.success) {
-                            showToast(res.message || 'Failed to delete category');
+                          if (['c1', 'c2', 'c3'].includes(c.id)) {
+                            setCategories((p) => p.filter((x) => x.id !== c.id));
+                            showToast(`Category "${c.name}" deleted`);
+                            return;
+                          }
+                          const targetId = resolvedRestaurantId || restaurant.id;
+                          const res = await strictApiRequest(`/vendor/${targetId}/categories/${c.id}`, { method: 'DELETE' });
+                          if (!res?.success) {
+                            showToast(res?.message || 'Failed to delete category');
                             return;
                           }
                           setCategories((p) => p.filter((x) => x.id !== c.id));

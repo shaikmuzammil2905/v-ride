@@ -1,0 +1,19 @@
+{
+  "appId": "com.vride.partner",
+  "appName": "V RIDE Partner",
+  "webDir": "dist",
+  "android": {
+    "path": "android-partner",
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#10151F"
+    },
+    "Keyboard": {
+      "resize": "body",
+      "resizeOnFullScreen": true
+    }
+  }
+}

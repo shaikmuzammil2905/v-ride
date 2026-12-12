@@ -1,3 +1,5 @@
+import { getNativeGpsCoordinates, isNativeApp } from '../utils/capacitorBridge';
+
 // Initial seed data for frontend local state fallback
 export const DEFAULT_HYDERABAD_DATA = {
   user: {
@@ -660,7 +662,11 @@ export async function detectCurrentGpsWithAddress({ strictGps = false } = {}) {
   let geoError = '';
   let coords = null;
 
-  if (typeof navigator !== 'undefined' && navigator.geolocation && !isInsecureOrigin) {
+  if (isNativeApp()) {
+    const nativeGeo = await getNativeGpsCoordinates();
+    coords = nativeGeo.coords;
+    geoError = nativeGeo.error;
+  } else if (typeof navigator !== 'undefined' && navigator.geolocation && !isInsecureOrigin) {
     coords = await new Promise((resolve) => {
       navigator.geolocation.getCurrentPosition(
         (pos) =>

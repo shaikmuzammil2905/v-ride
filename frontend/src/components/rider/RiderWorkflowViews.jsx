@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import {
   MapPin, Phone, MessageSquare, CheckCircle2, X, Check,
-  ChevronRight, Package, Bike, AlertCircle, Navigation
+  ChevronRight, Package, Bike, AlertCircle, Navigation,
+  QrCode, Banknote, Clock
 } from 'lucide-react';
 import MapComponent from '../common/MapComponent';
 import { apiRequest } from '../../services/api';
@@ -115,9 +116,87 @@ export const IncomingRequestScreen = ({ job, onAccept, onReject }) => {
   );
 };
 
+const resolveStageFromStatus = (status) => {
+  const s = String(status || '').toLowerCase();
+  if (['arrived_at_drop', 'at_drop', 'payment_pending'].includes(s)) return 'at_drop';
+  if (['in_progress', 'on_trip', 'started', 'in_transit'].includes(s)) return 'on_trip';
+  if (['arrived_at_pickup', 'arrived', 'at_pickup'].includes(s)) return 'at_pickup';
+  return 'to_pickup';
+};
+
+const SwipeActionSlider = ({ label = 'Swipe to Start Ride', disabled = false, loading = false, onConfirm }) => {
+  const trackRef = React.useRef(null);
+  const [dragPct, setDragPct] = useState(0);
+  const draggingRef = React.useRef(false);
+
+  const updateFromClientX = (clientX) => {
+    const track = trackRef.current;
+    if (!track) return 0;
+    const rect = track.getBoundingClientRect();
+    const maxW = Math.max(1, rect.width - 52);
+    const offset = Math.min(maxW, Math.max(0, clientX - rect.left - 26));
+    const pct = Math.round((offset / maxW) * 100);
+    setDragPct(pct);
+    return pct;
+  };
+
+  const finishDrag = (clientX) => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    const pct = clientX !== undefined ? updateFromClientX(clientX) : dragPct;
+    if (pct >= 75 && !disabled && !loading) {
+      setDragPct(100);
+      onConfirm?.();
+      setTimeout(() => setDragPct(0), 500);
+    } else {
+      setDragPct(0);
+    }
+  };
+
+  return (
+    <div
+      ref={trackRef}
+      onMouseMove={(e) => { if (draggingRef.current) updateFromClientX(e.clientX); }}
+      onMouseUp={(e) => finishDrag(e.clientX)}
+      onMouseLeave={() => finishDrag()}
+      onTouchMove={(e) => { if (draggingRef.current && e.touches[0]) updateFromClientX(e.touches[0].clientX); }}
+      onTouchEnd={(e) => finishDrag(e.changedTouches?.[0]?.clientX)}
+      className={`relative h-14 rounded-2xl bg-[#10151F] border-2 border-[#FFD000] overflow-hidden select-none flex items-center justify-center ${
+        disabled || loading ? 'opacity-60 cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'
+      }`}
+    >
+      <div
+        className="absolute inset-y-0 left-0 bg-[#FFD000]/25 transition-all duration-75"
+        style={{ width: `${dragPct}%` }}
+      />
+      <span className="text-xs font-black text-[#FFD000] tracking-wide pointer-events-none z-10">
+        {loading ? 'Verifying OTP & Starting...' : `${label} →`}
+      </span>
+      <div
+        onMouseDown={(e) => {
+          if (disabled || loading) return;
+          draggingRef.current = true;
+          updateFromClientX(e.clientX);
+        }}
+        onTouchStart={(e) => {
+          if (disabled || loading) return;
+          draggingRef.current = true;
+          if (e.touches[0]) updateFromClientX(e.touches[0].clientX);
+        }}
+        style={{ left: `calc(${dragPct * 0.78}% + 4px)` }}
+        className="absolute top-1 bottom-1 w-12 rounded-xl bg-[#FFD000] text-black flex items-center justify-center shadow-md z-20 transition-all duration-75"
+      >
+        <ChevronRight className="w-5 h-5 font-black" />
+      </div>
+    </div>
+  );
+};
+
 export const RideInProgressScreen = ({
   job,
   riderCoords = null,
+  paymentQrUrl = '',
+  onMinimize,
   onComplete,
   onCancel,
   chatMessages = [],
@@ -128,7 +207,7 @@ export const RideInProgressScreen = ({
   onDismissCallAlert,
   onSendCallAlert
 }) => {
-  const [stage, setStage] = useState('to_pickup'); // 'to_pickup' | 'at_pickup' | 'on_trip'
+  const [stage, setStage] = useState(() => resolveStageFromStatus(job?.status)); // 'to_pickup' | 'at_pickup' | 'on_trip' | 'at_drop'
   const [otpDigits, setOtpDigits] = useState(['', '', '', '']);
   const [otpError, setOtpError] = useState('');
   const [updatingStage, setUpdatingStage] = useState(false);
@@ -137,15 +216,27 @@ export const RideInProgressScreen = ({
   const [chatInput, setChatInput] = useState('');
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelReason, setCancelReason] = useState('Customer not reachable');
+  const [showUpiQr, setShowUpiQr] = useState(false);
 
   useEffect(() => {
-    setStage('to_pickup');
+    setStage(resolveStageFromStatus(job?.status));
     setOtpDigits(['', '', '', '']);
     setOtpError('');
     setShowChatModal(false);
     setChatInput('');
     setShowCancelModal(false);
+    setShowUpiQr(false);
   }, [job?.id]);
+
+  useEffect(() => {
+    const dbStage = resolveStageFromStatus(job?.status);
+    setStage((prev) => {
+      if (dbStage === 'at_drop') return 'at_drop';
+      if (dbStage === 'on_trip' && prev !== 'at_drop') return 'on_trip';
+      if (dbStage === 'at_pickup' && prev === 'to_pickup') return 'at_pickup';
+      return prev;
+    });
+  }, [job?.status]);
 
   const handleDigitChange = (idx, val) => {
     const clean = val.replace(/[^0-9]/g, '').slice(-1);
@@ -248,25 +339,62 @@ export const RideInProgressScreen = ({
     onComplete();
   };
 
+  const handleReachedDrop = async () => {
+    setUpdatingStage(true);
+    await apiRequest(`/rider/jobs/${job.id}/stage`, {
+      method: 'PUT',
+      body: JSON.stringify({ jobType: job.jobType || 'ride', stage: 'arrived_at_drop' })
+    });
+    setUpdatingStage(false);
+    setStage('at_drop');
+  };
+
   return (
     <div className="bg-white rounded-3xl border border-gray-200 shadow-lg overflow-hidden max-w-md mx-auto">
       <div className="bg-[#10151F] text-white px-4 py-3.5 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-black">{job.jobType === 'parcel' ? 'Parcel Delivery' : 'Active Ride'} · ₹{job.fare || 0}</h2>
-          <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${stage === 'on_trip' ? 'bg-emerald-400 text-black' : stage === 'at_pickup' ? 'bg-[#FFD000] text-black' : 'bg-blue-400 text-black'
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {onMinimize && (
+              <button
+                type="button"
+                onClick={onMinimize}
+                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-black text-gray-200 shrink-0 cursor-pointer"
+                title="Minimize to Home"
+              >
+                ← Home
+              </button>
+            )}
+            <h2 className="text-sm font-black truncate">{job.jobType === 'parcel' ? 'Parcel Delivery' : 'Active Ride'} · ₹{job.fare || 0}</h2>
+          </div>
+          <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black shrink-0 ${stage === 'at_drop'
+            ? 'bg-amber-300 text-black'
+            : stage === 'on_trip'
+              ? 'bg-emerald-400 text-black'
+              : stage === 'at_pickup'
+                ? 'bg-[#FFD000] text-black'
+                : 'bg-blue-400 text-black'
             }`}>
-            {stage === 'on_trip' ? (job.jobType === 'parcel' ? 'Out for Delivery' : '● On Trip') : stage === 'at_pickup' ? 'At Pickup · Enter OTP' : 'Heading to Pickup'}
+            {stage === 'at_drop'
+              ? 'At Drop · Collect Pay'
+              : stage === 'on_trip'
+                ? (job.jobType === 'parcel' ? 'Out for Delivery' : '● On Trip')
+                : stage === 'at_pickup'
+                  ? 'At Pickup · Enter OTP'
+                  : 'Heading to Pickup'}
           </span>
         </div>
-        <div className="grid grid-cols-3 gap-1.5 text-[10px] font-bold">
-          <div className={`py-1 px-2 rounded-lg text-center ${stage === 'to_pickup' ? 'bg-[#FFD000] text-black' : 'bg-emerald-500/20 text-emerald-300'}`}>
+        <div className="grid grid-cols-4 gap-1 text-[9px] font-bold">
+          <div className={`py-1 px-1 rounded-lg text-center ${stage === 'to_pickup' ? 'bg-[#FFD000] text-black' : 'bg-emerald-500/20 text-emerald-300'}`}>
             1. Pickup
           </div>
-          <div className={`py-1 px-2 rounded-lg text-center ${stage === 'at_pickup' ? 'bg-[#FFD000] text-black' : stage === 'on_trip' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-gray-400'}`}>
-            2. Verify OTP
+          <div className={`py-1 px-1 rounded-lg text-center ${stage === 'at_pickup' ? 'bg-[#FFD000] text-black' : ['on_trip', 'at_drop'].includes(stage) ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-gray-400'}`}>
+            2. Start OTP
           </div>
-          <div className={`py-1 px-2 rounded-lg text-center ${stage === 'on_trip' ? 'bg-[#FFD000] text-black' : 'bg-white/10 text-gray-400'}`}>
-            3. Pay &amp; Finish
+          <div className={`py-1 px-1 rounded-lg text-center ${stage === 'on_trip' ? 'bg-[#FFD000] text-black' : stage === 'at_drop' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-gray-400'}`}>
+            3. On Trip
+          </div>
+          <div className={`py-1 px-1 rounded-lg text-center ${stage === 'at_drop' ? 'bg-[#FFD000] text-black' : 'bg-white/10 text-gray-400'}`}>
+            4. Pay &amp; End
           </div>
         </div>
       </div>
@@ -274,18 +402,54 @@ export const RideInProgressScreen = ({
       <div className="p-4 space-y-4">
         <MapComponent
           pickupCoords={riderCoords || job.pickupCoords || undefined}
-          dropCoords={stage === 'on_trip' ? (job.dropCoords || undefined) : (job.pickupCoords || undefined)}
+          dropCoords={['on_trip', 'at_drop'].includes(stage) ? (job.dropCoords || undefined) : (job.pickupCoords || undefined)}
           pickupName="Your Live Location"
-          dropName={stage === 'on_trip' ? job.dropTitle : job.pickupTitle}
+          dropName={['on_trip', 'at_drop'].includes(stage) ? job.dropTitle : job.pickupTitle}
           vehicleType="bike"
           riderCoords={riderCoords}
-          routeLabel={stage === 'on_trip' ? 'To Drop' : 'To Customer'}
+          routeLabel={['on_trip', 'at_drop'].includes(stage) ? 'To Drop' : 'To Customer'}
           startPinLabel="You"
-          endPinLabel={stage === 'on_trip' ? 'Drop' : 'Customer'}
+          endPinLabel={['on_trip', 'at_drop'].includes(stage) ? 'Drop' : 'Customer'}
           showStartNavigation={true}
           animated={!riderCoords}
           height="220px"
         />
+
+        {/* Rapido-style Active Target Route + 1-Tap Google Maps Navigation */}
+        {(() => {
+          const isToDrop = stage === 'on_trip' || stage === 'at_drop';
+          const targetTitle = isToDrop ? (job.dropTitle || 'Drop Location') : (job.pickupTitle || 'Pickup Location');
+          const targetAddr = isToDrop ? (job.dropAddress || job.dropTitle) : (job.pickupAddress || job.pickupTitle);
+          const targetCoords = isToDrop ? job.dropCoords : job.pickupCoords;
+          const navHref = Array.isArray(targetCoords) && targetCoords.length >= 2
+            ? `https://www.google.com/maps/dir/?api=1&destination=${targetCoords[0]},${targetCoords[1]}`
+            : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(targetAddr || '')}`;
+          return (
+            <div className="p-3 rounded-2xl bg-[#10151F] text-white flex items-center justify-between gap-3 shadow-sm">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${isToDrop ? 'bg-red-400' : 'bg-emerald-400'}`} />
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#FFD000]">
+                    {isToDrop ? 'Drop Destination' : stage === 'at_pickup' ? 'At Pickup Point' : 'Head to Pickup'}
+                  </span>
+                </div>
+                <p className="font-black text-xs text-white truncate mt-0.5">{targetTitle}</p>
+                {targetAddr && targetAddr !== targetTitle && (
+                  <p className="text-[11px] text-gray-300 truncate">{targetAddr}</p>
+                )}
+              </div>
+              <a
+                href={navHref}
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-2 rounded-xl bg-[#FFD000] hover:bg-yellow-400 text-black font-black text-[11px] flex items-center gap-1 shrink-0 shadow-xs"
+              >
+                <Navigation className="w-3.5 h-3.5" />
+                <span>Navigate</span>
+              </a>
+            </div>
+          );
+        })()}
 
         {(stage === 'at_pickup' || (stage === 'on_trip' && job.jobType === 'parcel')) && (
           <div className="bg-amber-50/70 p-4 rounded-2xl border-2 border-[#FFD000] space-y-2.5 text-center shadow-xs">
@@ -507,56 +671,86 @@ export const RideInProgressScreen = ({
         )}
 
         {stage === 'at_pickup' && (
-          <button
-            type="button"
-            disabled={updatingStage}
-            onClick={handleVerifyAndStart}
-            className="w-full py-3.5 rounded-2xl bg-[#FFD000] text-black font-black text-xs shadow-md disabled:opacity-60"
-          >
-            {updatingStage ? 'Verifying OTP...' : '» Start Ride (Verify OTP & Begin Trip)'}
-          </button>
+          <SwipeActionSlider
+            label="Swipe to Start Ride"
+            loading={updatingStage}
+            onConfirm={handleVerifyAndStart}
+          />
         )}
 
-        {stage === 'on_trip' && (() => {
-          if (job.jobType === 'parcel') {
-            return (
-              <button
-                type="button"
-                disabled={updatingStage}
-                onClick={handleVerifyDropAndComplete}
-                className="w-full py-3.5 rounded-2xl bg-emerald-600 text-white font-black text-xs shadow-md disabled:opacity-60 cursor-pointer"
-              >
-                {updatingStage ? 'Verifying Drop OTP...' : 'Verify Drop OTP & Complete Delivery ✓'}
-              </button>
-            );
-          }
+        {stage === 'on_trip' && (
+          job.jobType === 'parcel' ? (
+            <button
+              type="button"
+              disabled={updatingStage}
+              onClick={handleVerifyDropAndComplete}
+              className="w-full py-3.5 rounded-2xl bg-emerald-600 text-white font-black text-xs shadow-md disabled:opacity-60 cursor-pointer"
+            >
+              {updatingStage ? 'Verifying Drop OTP...' : 'Verify Drop OTP & Complete Delivery ✓'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={updatingStage}
+              onClick={handleReachedDrop}
+              className="w-full py-3.5 rounded-2xl bg-[#FFD000] hover:bg-yellow-400 text-black font-black text-xs shadow-md disabled:opacity-60 cursor-pointer"
+            >
+              {updatingStage ? 'Updating...' : 'Reached Drop Location →'}
+            </button>
+          )
+        )}
+
+        {stage === 'at_drop' && (() => {
           const payMethod = String(job.paymentMethod || 'PENDING').toUpperCase();
           const isOnlineOrWalletPaid = ['UPI', 'WALLET', 'RAZORPAY', 'ONLINE'].includes(payMethod);
           const isCashSelected = payMethod === 'CASH';
+          const cleanQrUrl = String(paymentQrUrl || '').trim();
+
           return (
-            <div className="space-y-2.5">
-              <div className={`p-3.5 rounded-2xl border text-xs flex items-center justify-between ${isOnlineOrWalletPaid
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                : isCashSelected
-                  ? 'bg-amber-50 border-amber-200 text-amber-900'
-                  : 'bg-red-50 border-red-200 text-red-900'
+            <div className="space-y-3">
+              {/* Rapido-style Fare & Payment Header Card */}
+              <div className={`p-3.5 rounded-2xl border ${isOnlineOrWalletPaid
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                : 'bg-[#FFFDF2] border-[#FFD000]/70 text-gray-900'
                 }`}>
-                <div>
-                  <span className="font-black block">
-                    {isOnlineOrWalletPaid
-                      ? `Paid by Customer (${payMethod}) ✓`
-                      : isCashSelected
-                        ? `Collect ₹${job.fare} Cash from Customer`
-                        : `Waiting for Customer Payment (₹${job.fare})`}
-                  </span>
-                  <span className="text-[11px] opacity-80">
-                    {isOnlineOrWalletPaid
-                      ? 'Payment received by V RIDE. Safe to complete ride.'
-                      : isCashSelected
-                        ? 'Collect cash at drop-off, then complete ride.'
-                        : 'Ask customer to pay Online, Wallet, or Cash on their app.'}
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-wider text-gray-500 block">
+                      {isOnlineOrWalletPaid ? 'Fare Settled' : 'Collect Fare at Drop'}
+                    </span>
+                    <span className="text-2xl font-black text-gray-900 leading-tight">
+                      ₹{job.fare}
+                    </span>
+                  </div>
+                  <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase flex items-center gap-1 ${isOnlineOrWalletPaid
+                    ? 'bg-emerald-600 text-white'
+                    : isCashSelected
+                      ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                      : 'bg-gray-900 text-[#FFD000]'
+                    }`}>
+                    {isOnlineOrWalletPaid ? (
+                      <>
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>Paid ({payMethod})</span>
+                      </>
+                    ) : isCashSelected ? (
+                      <>
+                        <Banknote className="w-3 h-3" />
+                        <span>Cash Mode</span>
+                      </>
+                    ) : (
+                      <>
+                        <Clock className="w-3 h-3" />
+                        <span>Awaiting Payment</span>
+                      </>
+                    )}
                   </span>
                 </div>
+                <p className="text-[11px] text-gray-600 mt-1.5 font-medium">
+                  {isOnlineOrWalletPaid
+                    ? 'Payment received by V RIDE. Tap below to finish the trip.'
+                    : 'Customer can pay via their app, scan Admin UPI QR, or pay Cash.'}
+                </p>
               </div>
 
               {isOnlineOrWalletPaid ? (
@@ -568,31 +762,69 @@ export const RideInProgressScreen = ({
                 >
                   Complete Ride &amp; Credit Earnings ✓
                 </button>
-              ) : isCashSelected ? (
-                <button
-                  type="button"
-                  disabled={updatingStage}
-                  onClick={() => onComplete(true)}
-                  className="w-full py-3.5 rounded-2xl bg-[#FFD000] hover:bg-yellow-400 text-black font-black text-xs shadow-md disabled:opacity-60 cursor-pointer"
-                >
-                  💵 Cash ₹{job.fare} Collected &amp; Complete Ride ✓
-                </button>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-2.5">
+                  {/* Show / Hide Admin-Uploaded UPI QR Code Toggle */}
                   <button
                     type="button"
-                    disabled
-                    className="w-full py-3 rounded-2xl bg-gray-200 text-gray-500 font-black text-xs cursor-not-allowed"
+                    onClick={() => setShowUpiQr((v) => !v)}
+                    className={`w-full py-3 rounded-2xl border font-black text-xs flex items-center justify-center gap-2 transition cursor-pointer ${showUpiQr
+                      ? 'bg-gray-900 text-[#FFD000] border-gray-900'
+                      : 'bg-white text-gray-900 border-gray-300 hover:bg-gray-50'
+                      }`}
                   >
-                    ⏳ Waiting for Customer to Pay...
+                    <QrCode className="w-4 h-4" />
+                    <span>{showUpiQr ? 'Hide UPI QR Code' : `Show UPI QR Code (₹${job.fare})`}</span>
                   </button>
+
+                  {showUpiQr && (
+                    <div className="p-4 rounded-2xl bg-white border-2 border-[#FFD000] shadow-sm text-center space-y-2.5">
+                      {cleanQrUrl ? (
+                        <>
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-gray-100 text-[10px] font-black text-gray-700 uppercase">
+                            <QrCode className="w-3 h-3 text-black" />
+                            <span>Scan with GPay · PhonePe · Paytm</span>
+                          </div>
+                          <div className="mx-auto w-48 h-48 bg-white p-2 rounded-2xl border border-gray-200 flex items-center justify-center">
+                            <img
+                              src={cleanQrUrl}
+                              alt="V RIDE Company Payment QR"
+                              className="w-full h-full object-contain rounded-lg"
+                            />
+                          </div>
+                          <p className="font-black text-sm text-gray-900">Pay ₹{job.fare} to V RIDE</p>
+                          <button
+                            type="button"
+                            disabled={updatingStage}
+                            onClick={() => onComplete(false)}
+                            className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-sm disabled:opacity-60 cursor-pointer"
+                          >
+                            Customer Paid via UPI QR ✓ Complete Ride
+                          </button>
+                        </>
+                      ) : (
+                        <div className="py-6 space-y-1.5">
+                          <div className="w-12 h-12 rounded-2xl bg-gray-100 text-gray-400 mx-auto flex items-center justify-center">
+                            <QrCode className="w-6 h-6" />
+                          </div>
+                          <p className="text-xs font-black text-gray-700">No Payment QR Uploaded</p>
+                          <p className="text-[11px] text-gray-500">
+                            Admin has not uploaded a UPI QR code yet. Please collect ₹{job.fare} Cash or ask customer to pay in-app.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Cash Collection CTA */}
                   <button
                     type="button"
                     disabled={updatingStage}
                     onClick={() => onComplete(true)}
-                    className="w-full py-2.5 rounded-xl bg-white border border-amber-300 text-amber-800 hover:bg-amber-50 font-bold text-xs cursor-pointer"
+                    className="w-full py-3.5 rounded-2xl bg-[#FFD000] hover:bg-yellow-400 text-black font-black text-xs flex items-center justify-center gap-2 shadow-md disabled:opacity-60 cursor-pointer"
                   >
-                    Customer Paid ₹{job.fare} Cash? Collect &amp; Complete
+                    <Banknote className="w-4 h-4" />
+                    <span>Collect ₹{job.fare} Cash &amp; Complete Ride</span>
                   </button>
                 </div>
               )}

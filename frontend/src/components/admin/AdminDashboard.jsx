@@ -29,7 +29,7 @@ const resolveCityStateLabel = (cityName) => {
   }
   return cityName;
 };
-import { apiRequest, strictApiRequest } from '../../services/api';
+import { apiRequest, strictApiRequest, uploadMediaToS3 } from '../../services/api';
 
 export const AdminDashboard = ({ onLogout }) => {
   const mainScrollRef = useRef(null);
@@ -4031,6 +4031,23 @@ export const AdminDashboard = ({ onLogout }) => {
                   const parcelShare = Math.max(0, parcelRevForComm - parcelCommTotal);
                   const totalMainGmv = foodGmv + rideRevForComm + parcelRevForComm;
                   const totalPartnerRiderShare = Math.max(0, totalMainGmv - commissionEarned);
+                  const commissionReceived = Math.max(0, Number(commissionEarned || 0) - Number(totalRiderCashDue || 0));
+                  const riderDueByNameOrId = new Map();
+                  ridersDue.forEach((rd) => {
+                    if (rd.id) riderDueByNameOrId.set(String(rd.id), Number(rd.cashCollected || 0));
+                    if (rd.name) riderDueByNameOrId.set(String(rd.name).toLowerCase(), Number(rd.cashCollected || 0));
+                  });
+                  const isRowDueFromRider = (partyKey, payStr) => {
+                    const pUpper = String(payStr || '').toUpperCase();
+                    if (['UPI', 'WALLET', 'RAZORPAY', 'ONLINE'].includes(pUpper)) return false;
+                    const dueAmt = riderDueByNameOrId.get(String(partyKey || '')) ?? riderDueByNameOrId.get(String(partyKey || '').toLowerCase()) ?? 0;
+                    return dueAmt > 0;
+                  };
+                  const formatCustomerPayBadge = (payStr) => {
+                    const pUpper = String(payStr || '').toUpperCase();
+                    if (!pUpper || pUpper === 'PENDING') return 'CASH';
+                    return pUpper;
+                  };
 
                   const ledgerRows = [
                     ...doneFood.map((o) => {
@@ -4048,7 +4065,8 @@ export const AdminDashboard = ({ onLogout }) => {
                         mainAmt,
                         commAmt,
                         partnerShare,
-                        payment: o.payment,
+                        payment: formatCustomerPayBadge(o.payment),
+                        commSettled: !isRowDueFromRider(o.rider, o.payment),
                         ts: o.createdAtMs || 0
                       };
                     }),
@@ -4064,7 +4082,8 @@ export const AdminDashboard = ({ onLogout }) => {
                         mainAmt,
                         commAmt,
                         partnerShare: Math.max(0, mainAmt - commAmt),
-                        payment: r.payment,
+                        payment: formatCustomerPayBadge(r.payment),
+                        commSettled: !isRowDueFromRider(r.rider, r.payment),
                         ts: r.createdAtMs || 0
                       };
                     }),
@@ -4080,7 +4099,8 @@ export const AdminDashboard = ({ onLogout }) => {
                         mainAmt,
                         commAmt,
                         partnerShare: Math.max(0, mainAmt - commAmt),
-                        payment: p.payment,
+                        payment: formatCustomerPayBadge(p.payment),
+                        commSettled: !isRowDueFromRider(p.rider, p.payment),
                         ts: p.createdAtMs || 0
                       };
                     })
@@ -4090,13 +4110,27 @@ export const AdminDashboard = ({ onLogout }) => {
 
                   return (
                     <div className="space-y-4">
-                      {/* 3 Clarity Cards: Main Amount vs Partner/Rider Share vs Platform Commission */}
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {/* 4 Clarity Cards: GMV vs Commission Received vs Pending Rider Dues vs Partner Share */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
                         <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-xs">
-                          <span className="text-[10px] font-bold uppercase text-gray-500 block">Main Amount (Customer Paid)</span>
+                          <span className="text-[10px] font-bold uppercase text-gray-500 block">Total Bookings (GMV)</span>
                           <p className="text-2xl font-black text-gray-900 mt-1">₹{totalMainGmv.toLocaleString('en-IN')}</p>
                           <p className="text-[11px] text-gray-500 mt-0.5">
                             {doneFood.length + doneRides.length + doneParcels.length} completed orders &amp; rides
+                          </p>
+                        </div>
+                        <div className="bg-emerald-50 p-4 rounded-2xl border border-emerald-200 shadow-xs">
+                          <span className="text-[10px] font-bold uppercase text-emerald-800 block">Commission Received</span>
+                          <p className="text-2xl font-black text-emerald-700 mt-1">₹{commissionReceived.toLocaleString('en-IN')}</p>
+                          <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">
+                            Total Billed ₹{Number(commissionEarned).toLocaleString('en-IN')} · Settled to Admin
+                          </p>
+                        </div>
+                        <div className={`p-4 rounded-2xl border shadow-xs ${totalRiderCashDue > 0 ? 'bg-amber-50 border-amber-200' : 'bg-gray-50 border-gray-200'}`}>
+                          <span className={`text-[10px] font-bold uppercase block ${totalRiderCashDue > 0 ? 'text-amber-800' : 'text-gray-500'}`}>Pending Rider Dues</span>
+                          <p className={`text-2xl font-black mt-1 ${totalRiderCashDue > 0 ? 'text-amber-700' : 'text-gray-900'}`}>₹{Number(totalRiderCashDue || 0).toLocaleString('en-IN')}</p>
+                          <p className={`text-[11px] font-semibold mt-0.5 ${totalRiderCashDue > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                            {ridersDue.length > 0 ? `${ridersDue.length} rider(s) owe cash fee` : 'All rider dues settled ✓'}
                           </p>
                         </div>
                         <div className="bg-blue-50/70 p-4 rounded-2xl border border-blue-200 shadow-xs">
@@ -4104,13 +4138,6 @@ export const AdminDashboard = ({ onLogout }) => {
                           <p className="text-2xl font-black text-blue-900 mt-1">₹{totalPartnerRiderShare.toLocaleString('en-IN')}</p>
                           <p className="text-[11px] text-blue-700 mt-0.5">
                             Restaurants ₹{foodRestShare.toLocaleString('en-IN')} · Delivery &amp; Rides ₹{(foodDeliveryTotal + rideShare + parcelShare).toLocaleString('en-IN')}
-                          </p>
-                        </div>
-                        <div className="bg-emerald-50 p-4 rounded-2xl border border-emerald-200 shadow-xs">
-                          <span className="text-[10px] font-bold uppercase text-emerald-800 block">V RIDE Commission Earned</span>
-                          <p className="text-2xl font-black text-emerald-700 mt-1">₹{Number(commissionEarned).toLocaleString('en-IN')}</p>
-                          <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">
-                            Food ₹{foodCommTotal.toLocaleString('en-IN')} · Rides ₹{rideCommTotal.toLocaleString('en-IN')} · Parcels ₹{parcelCommTotal.toLocaleString('en-IN')}
                           </p>
                         </div>
                       </div>
@@ -4206,13 +4233,14 @@ export const AdminDashboard = ({ onLogout }) => {
                                 <th className="py-2.5 px-3">Main Amount</th>
                                 <th className="py-2.5 px-3">Platform Fee</th>
                                 <th className="py-2.5 px-3">Partner Share</th>
-                                <th className="py-2.5 px-4">Payment</th>
+                                <th className="py-2.5 px-3">Customer Paid</th>
+                                <th className="py-2.5 px-4">Commission Status</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-gray-100">
                               {ledgerRows.length === 0 ? (
                                 <tr>
-                                  <td colSpan={7} className="p-6 text-center text-gray-500 font-semibold">No completed orders in this filter.</td>
+                                  <td colSpan={8} className="p-6 text-center text-gray-500 font-semibold">No completed orders in this filter.</td>
                                 </tr>
                               ) : (
                                 ledgerRows.slice(0, 50).map((row) => (
@@ -4226,7 +4254,15 @@ export const AdminDashboard = ({ onLogout }) => {
                                     <td className="py-2.5 px-3 font-bold text-gray-900">₹{row.mainAmt.toLocaleString('en-IN')}</td>
                                     <td className="py-2.5 px-3 font-black text-emerald-700">₹{row.commAmt.toLocaleString('en-IN')}</td>
                                     <td className="py-2.5 px-3 font-bold text-blue-800">₹{row.partnerShare.toLocaleString('en-IN')}</td>
-                                    <td className="py-2.5 px-4 uppercase font-bold text-[10px] text-gray-600">{row.payment}</td>
+                                    <td className="py-2.5 px-3 uppercase font-bold text-[10px] text-gray-700">{row.payment}</td>
+                                    <td className="py-2.5 px-4">
+                                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${row.commSettled
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-amber-100 text-amber-800'
+                                        }`}>
+                                        {row.commSettled ? 'Settled ✓' : 'Due from Rider'}
+                                      </span>
+                                    </td>
                                   </tr>
                                 ))
                               )}
@@ -5896,6 +5932,67 @@ export const AdminDashboard = ({ onLogout }) => {
                         </div>
                       </div>
                     </div>
+
+                    {/* Company Payment QR Code (shown to Riders at Drop Pay & Finish) */}
+                    <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-black text-gray-900 block">Company Payment QR Code (Rider Drop Collection)</span>
+                          <span className="text-[11px] text-gray-500">
+                            Upload the UPI QR shown to customers at ride drop-off. If empty, riders see an empty state.
+                          </span>
+                        </div>
+                        {settings.paymentQrUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setSettings((p) => ({ ...p, paymentQrUrl: '' }))}
+                            className="px-2.5 py-1 rounded-lg bg-red-50 text-red-600 border border-red-200 text-[10px] font-black shrink-0 cursor-pointer"
+                          >
+                            Remove QR
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3">
+                        {settings.paymentQrUrl ? (
+                          <img
+                            src={settings.paymentQrUrl}
+                            alt="Company Payment QR"
+                            className="w-20 h-20 object-contain rounded-xl border border-gray-200 bg-white p-1 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-20 h-20 rounded-xl border border-dashed border-gray-300 bg-white flex items-center justify-center text-[10px] font-bold text-gray-400 text-center p-1 shrink-0">
+                            No QR
+                          </div>
+                        )}
+                        <div className="flex-1 space-y-1.5">
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              showToast('Uploading payment QR...');
+                              const uploaded = await uploadMediaToS3(file, 'admin-qr');
+                              if (!uploaded?.url) {
+                                showToast('Failed to upload QR image');
+                                return;
+                              }
+                              setSettings((p) => ({ ...p, paymentQrUrl: uploaded.url }));
+                              showToast('QR uploaded! Click "Save Platform Settings" to apply.');
+                            }}
+                            className="block w-full text-[11px] text-gray-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-[11px] file:font-black file:bg-[#FFD000] file:text-black hover:file:bg-yellow-400 cursor-pointer"
+                          />
+                          <input
+                            type="url"
+                            value={settings.paymentQrUrl || ''}
+                            onChange={(e) => setSettings((p) => ({ ...p, paymentQrUrl: e.target.value }))}
+                            placeholder="Or paste QR image URL..."
+                            className="w-full p-1.5 rounded-lg border bg-white text-[11px] font-semibold"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
                     <button
                       type="button"
                       onClick={async () => {

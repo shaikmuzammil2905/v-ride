@@ -518,18 +518,20 @@ export const MapComponent = ({
       )}
 
       {/* Floating GPS details badge */}
-      <div className="absolute top-2.5 right-2.5 bg-white/95 backdrop-blur-sm px-2.5 py-1 rounded-full shadow-sm border border-gray-100 flex items-center gap-1.5 text-[11px] font-bold text-gray-800 z-[400] pointer-events-none">
-        <Navigation className="w-3 h-3 text-blue-500 fill-blue-500" />
-        <span>
-          {Array.isArray(fleetMarkers) && fleetMarkers.length > 0
-            ? fleetMarkers.length === 1 && fleetMarkers[0].statusLabel
-              ? fleetMarkers[0].statusLabel
-              : `${fleetMarkers.length} Online Riders Live`
-            : showRoute
-              ? `${routeLabel} · ${Number(routeInfo.distanceKm) < 1 ? `${Math.max(10, Math.round(Number(routeInfo.distanceKm) * 1000))} m` : `${routeInfo.distanceKm} km`} (${routeInfo.durationMin} min)`
-              : 'Live GPS Location'}
-        </span>
-      </div>
+      {!isFullscreen && (
+        <div className="absolute bottom-2.5 left-2.5 max-w-[75%] bg-white/95 backdrop-blur-sm px-2.5 py-1 rounded-full shadow-md border border-gray-100 flex items-center gap-1.5 text-[11px] font-bold text-gray-800 z-[400] pointer-events-none truncate">
+          <Navigation className="w-3 h-3 text-blue-500 fill-blue-500 shrink-0" />
+          <span className="truncate">
+            {Array.isArray(fleetMarkers) && fleetMarkers.length > 0
+              ? fleetMarkers.length === 1 && fleetMarkers[0].statusLabel
+                ? fleetMarkers[0].statusLabel
+                : `${fleetMarkers.length} Online Riders Live`
+              : showRoute
+                ? `${routeLabel} · ${Number(routeInfo.distanceKm) < 1 ? `${Math.max(10, Math.round(Number(routeInfo.distanceKm) * 1000))} m` : `${routeInfo.distanceKm} km`} (${routeInfo.durationMin} min)`
+                : 'Live GPS Location'}
+          </span>
+        </div>
+      )}
 
       {interactive && (
         <div className="absolute bottom-2.5 left-2.5 bg-white/95 backdrop-blur-sm px-2.5 py-1 rounded-full shadow-sm border border-gray-100 text-[10px] font-bold text-gray-700 z-[400] pointer-events-none">
