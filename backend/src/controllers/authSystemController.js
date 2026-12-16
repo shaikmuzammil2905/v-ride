@@ -554,18 +554,27 @@ export const authSystemController = {
       if (req.dbReady === false) {
         return res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', message: 'Database unavailable. OTP login requires an active database connection.' });
       }
-      const { phone, loginPortal = 'customer' } = req.body;
-      const phone10 = normalizePhone(phone);
-      if (phone10.length !== 10) {
+      const { phone, email, loginPortal = 'customer' } = req.body;
+      const rawTarget = String(email || phone || '').trim();
+      const isEmail = rawTarget.includes('@');
+      const emailLower = isEmail ? rawTarget.toLowerCase() : '';
+      const phone10 = isEmail ? '' : normalizePhone(rawTarget);
+      const otpKey = isEmail ? emailLower : phone10;
+
+      if (isEmail) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailLower)) {
+          return res.status(400).json({ success: false, message: 'Please enter a valid email address.' });
+        }
+      } else if (phone10.length !== 10) {
         return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit mobile number.' });
       }
 
       if (loginPortal === 'partner' || loginPortal === 'admin') {
-        const account = await findAccountByIdentifier(phone10, req.dbReady !== false);
+        const account = await findAccountByIdentifier(otpKey, req.dbReady !== false);
         if (!account || !isPortalAllowedForRole(loginPortal, account.role)) {
           return res.status(404).json({
             success: false,
-            message: `No registered ${loginPortal} account found for this mobile number.`
+            message: `No registered ${loginPortal} account found for this ${isEmail ? 'email' : 'mobile number'}.`
           });
         }
       }
@@ -573,14 +582,14 @@ export const authSystemController = {
       const otp = String(crypto.randomInt(1000, 10000));
       const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
-      await query('DELETE FROM otp_records WHERE phone10 = $1', [phone10]);
+      await query('DELETE FROM otp_records WHERE phone10 = $1', [otpKey]);
       await query(
         `INSERT INTO otp_records (id, phone10, phone, otp, login_portal, expires_at)
          VALUES ($1,$2,$3,$4,$5,$6)`,
-        ['otp_' + uuidv4().slice(0, 8), phone10, String(phone).trim(), otp, loginPortal, expiresAt]
+        ['otp_' + uuidv4().slice(0, 8), otpKey, rawTarget, otp, loginPortal, expiresAt]
       );
 
-      const response = { success: true, message: `OTP sent successfully to ${phone}` };
+      const response = { success: true, message: `OTP sent successfully to ${rawTarget}` };
       if (process.env.NODE_ENV !== 'production') {
         response.devOtp = otp;
       }
@@ -597,19 +606,28 @@ export const authSystemController = {
       if (req.dbReady === false) {
         return res.status(503).json({ success: false, code: 'DATABASE_UNAVAILABLE', message: 'Database unavailable. OTP verification requires an active database connection.' });
       }
-      const { phone, otp, loginPortal = 'customer' } = req.body;
-      const phone10 = normalizePhone(phone);
-      if (phone10.length !== 10) {
+      const { phone, email, otp, loginPortal = 'customer' } = req.body;
+      const rawTarget = String(email || phone || '').trim();
+      const isEmail = rawTarget.includes('@');
+      const emailLower = isEmail ? rawTarget.toLowerCase() : '';
+      const phone10 = isEmail ? '' : normalizePhone(rawTarget);
+      const otpKey = isEmail ? emailLower : phone10;
+
+      if (isEmail) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailLower)) {
+          return res.status(400).json({ success: false, message: 'Valid email address is required.' });
+        }
+      } else if (phone10.length !== 10) {
         return res.status(400).json({ success: false, message: 'Valid 10-digit mobile number is required.' });
       }
       if (!otp || String(otp).trim().length < 4) {
         return res.status(400).json({ success: false, message: 'Please enter the 4-digit OTP.' });
       }
 
-      const { rows: otpRows } = await query('SELECT * FROM otp_records WHERE phone10 = $1 LIMIT 1', [phone10]);
+      const { rows: otpRows } = await query('SELECT * FROM otp_records WHERE phone10 = $1 LIMIT 1', [otpKey]);
       const record = otpRows[0];
       if (!record) {
-        return res.status(400).json({ success: false, message: 'No OTP requested for this number. Please request a new OTP.' });
+        return res.status(400).json({ success: false, message: `No OTP requested for this ${isEmail ? 'email' : 'number'}. Please request a new OTP.` });
       }
       if (new Date(record.expires_at).getTime() < Date.now()) {
         return res.status(400).json({ success: false, message: 'OTP has expired. Please request a new one.' });
@@ -618,33 +636,35 @@ export const authSystemController = {
         return res.status(401).json({ success: false, message: 'Invalid OTP. Please check and try again.' });
       }
 
-      await query('DELETE FROM otp_records WHERE phone10 = $1', [phone10]);
+      await query('DELETE FROM otp_records WHERE phone10 = $1', [otpKey]);
 
-      let account = await findAccountByIdentifier(phone10);
+      let account = await findAccountByIdentifier(otpKey);
       if (!account) {
         if (loginPortal !== 'customer') {
           return res.status(404).json({
             success: false,
-            message: 'No registered partner or admin account matches this mobile number.'
+            message: `No registered partner or admin account matches this ${isEmail ? 'email' : 'mobile number'}.`
           });
         }
 
         const userId = `usr_${uuidv4().slice(0, 8)}`;
         const authId = `auth_${uuidv4().slice(0, 8)}`;
-        const formattedPhone = `+91 ${phone10.slice(0, 5)} ${phone10.slice(5)}`;
+        const formattedPhone = isEmail ? '' : `+91 ${phone10.slice(0, 5)} ${phone10.slice(5)}`;
+        const displayName = isEmail ? emailLower.split('@')[0] : 'V RIDE User';
+        const usernameVal = isEmail ? `${emailLower.split('@')[0]}_${userId.slice(-4)}` : phone10;
         const savedAddresses = [];
 
         account = await withTransaction(async (client) => {
           await client.query(
             `INSERT INTO users (id, name, phone, email, avatar, role, wallet_balance, saved_addresses)
-             VALUES ($1,'V RIDE User',$2,'',$3,'customer',0,$4::jsonb)`,
-            [userId, formattedPhone, 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150', JSON.stringify(savedAddresses)]
+             VALUES ($1,$2,$3,$4,$5,'customer',0,$6::jsonb)`,
+            [userId, displayName, formattedPhone, emailLower, 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150', JSON.stringify(savedAddresses)]
           );
           const { rows } = await client.query(
             `INSERT INTO auth_accounts (id, profile_id, name, username, email, phone, role, password_hash, active, status)
-             VALUES ($1,$2,'V RIDE User',$3,'',$4,'customer',$5,TRUE,'approved')
+             VALUES ($1,$2,$3,$4,$5,$6,'customer',$7,TRUE,'approved')
              RETURNING *`,
-            [authId, userId, phone10, formattedPhone, bcrypt.hashSync(uuidv4(), 10)]
+            [authId, userId, displayName, usernameVal, emailLower, formattedPhone, bcrypt.hashSync(uuidv4(), 10)]
           );
           return rows[0];
         });

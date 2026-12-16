@@ -1,19 +1,22 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Lock, Eye, EyeOff, ArrowRight, Bike, Store, UserPlus } from 'lucide-react';
+import {
+  User, Lock, Eye, EyeOff, ArrowRight, ArrowLeft, Bike, Store, UserPlus, Search
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { authApiRequest } from '../../services/api';
-import { AuthLayoutShell, ForgotPasswordModal, GoogleSignInButton, getDashboardPathForRole } from './AuthShared';
+import { ForgotPasswordModal, GoogleSignInButton, getDashboardPathForRole } from './AuthShared';
 import PartnerOnboarding from './PartnerOnboarding';
 
 /**
- * Common V RIDE Partner Login & Onboarding for Rider Partners and Restaurant Owners.
+ * V RIDE Partner Portal — Restaurant Owner & Rider Partner Login + Onboarding.
  */
 export const PartnerLoginPage = () => {
   const navigate = useNavigate();
   const { loginWithSession } = useApp();
 
-  const [mode, setMode] = useState('login'); // 'login' | 'register'
+  const [selectedRole, setSelectedRole] = useState('vendor'); // 'vendor' | 'rider'
+  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'track'
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
@@ -21,6 +24,13 @@ export const PartnerLoginPage = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showForgot, setShowForgot] = useState(false);
+
+  const isVendor = selectedRole === 'vendor';
+
+  const handleSelectRole = (role) => {
+    setSelectedRole(role);
+    setError('');
+  };
 
   const handlePasswordLogin = async (e) => {
     e.preventDefault();
@@ -38,6 +48,12 @@ export const PartnerLoginPage = () => {
       return;
     }
 
+    if (res.user.role !== selectedRole && ['vendor', 'rider'].includes(res.user.role)) {
+      const actualLabel = res.user.role === 'vendor' ? 'Restaurant Owner' : 'Rider Partner';
+      setError(`This account belongs to ${actualLabel}. Please select "${actualLabel}" above to login.`);
+      return;
+    }
+
     loginWithSession(res.token, res.user);
     if (res.user.status && res.user.status !== 'approved') {
       navigate('/application-status', { replace: true });
@@ -46,98 +62,141 @@ export const PartnerLoginPage = () => {
     navigate(getDashboardPathForRole(res.user.role), { replace: true });
   };
 
+  // Register / Onboard or Track Application view
+  if (mode === 'register' || mode === 'track') {
+    return (
+      <div className="min-h-screen bg-[#051225] sm:bg-slate-100 flex items-center justify-center sm:p-4 overflow-x-hidden">
+        <div className="w-full sm:max-w-[440px] min-h-screen sm:min-h-0 bg-white sm:rounded-[32px] sm:shadow-2xl overflow-hidden flex flex-col">
+          <div className="bg-[#051225] text-white px-5 py-4 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => { setMode('login'); setError(''); }}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#FFD000] hover:underline cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to Partner Login</span>
+            </button>
+            <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border border-[#FFD000]/60 text-[#FFD000]">
+              {mode === 'track' ? 'Track Status' : 'Partner Onboard'}
+            </span>
+          </div>
+          <div className="p-5 flex-1 bg-white">
+            <PartnerOnboarding
+              key={mode + selectedRole}
+              initialType={mode === 'track' ? 'track' : (isVendor ? 'restaurant' : 'rider')}
+              onBackToLogin={() => setMode('login')}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <AuthLayoutShell
-      title="V RIDE PARTNER PORTAL"
-      subtitle="Unified Portal · Rider Partner & Restaurant Owner"
-      badge="Partner"
-    >
-      <div className="space-y-4">
-        {/* Top Mode Switcher: Sign In vs Register as Partner */}
-        <div className="grid grid-cols-2 gap-1.5 p-1 bg-gray-100 rounded-2xl">
-          <button
-            type="button"
-            onClick={() => { setMode('login'); setError(''); }}
-            className={`py-2 px-2 rounded-xl text-[11px] font-black flex items-center justify-center gap-1.5 transition ${
-              mode === 'login' ? 'bg-[#FFD000] text-black shadow-xs' : 'text-gray-600 hover:text-black'
-            }`}
-          >
-            <Lock className="w-3.5 h-3.5" />
-            <span>Partner Sign In</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => { setMode('register'); setError(''); }}
-            className={`py-2 px-2 rounded-xl text-[11px] font-black flex items-center justify-center gap-1.5 transition ${
-              mode === 'register' ? 'bg-[#FFD000] text-black shadow-xs' : 'text-gray-600 hover:text-black'
-            }`}
-          >
-            <UserPlus className="w-3.5 h-3.5" />
-            <span>Register / Onboard</span>
-          </button>
+    <div className="min-h-screen bg-[#051225] sm:bg-slate-100 flex items-center justify-center sm:p-4 overflow-x-hidden">
+      <div className="relative w-full sm:max-w-[400px] min-h-screen sm:min-h-0 bg-[#051225] text-white sm:rounded-[32px] sm:shadow-2xl overflow-hidden flex flex-col justify-between">
+        {/* Top Partner Portal Illustration Header */}
+        <div className="relative bg-[#051225] overflow-hidden">
+          <img
+            src="/images/partner-login-header.jpg"
+            alt="V RIDE Partner Portal - Rider Partners & Restaurant Owners"
+            className="w-full h-auto block select-none"
+          />
+          <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[#051225] to-transparent pointer-events-none" />
         </div>
 
-        {mode === 'register' ? (
-          <PartnerOnboarding onBackToLogin={() => setMode('login')} />
-        ) : (
-          <>
-            <div className="p-3 rounded-2xl bg-[#FFF9DB] border border-[#FFD000]/60 flex items-center gap-3 text-[11px] text-gray-800 font-semibold">
-              <div className="flex items-center gap-1 shrink-0 text-black">
-                <Bike className="w-4 h-4" />
-                <Store className="w-4 h-4" />
-              </div>
-              <span>
-                Sign in with your registered partner account. You will be automatically routed to your Rider or Restaurant dashboard.
-              </span>
+        {/* Main Partner Login Body */}
+        <div className="relative z-10 flex-1 px-6 pt-1 pb-6 flex flex-col justify-between">
+          <div className="space-y-4">
+            {/* Title */}
+            <h1 className="text-2xl font-black text-center text-white tracking-tight">
+              {isVendor ? 'Restaurant Owner Login' : 'Rider Partner Login'}
+            </h1>
+
+            {/* 2 Role Selection Buttons (Restaurant Owner | Rider Partner) */}
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => handleSelectRole('vendor')}
+                className={`rounded-2xl py-2.5 px-3 border-2 flex items-center justify-center gap-2.5 transition cursor-pointer ${
+                  isVendor
+                    ? 'border-[#FFD000] bg-[#FFD000]/15 shadow-[0_0_18px_rgba(255,208,0,0.22)]'
+                    : 'border-[#FFD000]/45 bg-[#0A1B33] hover:border-[#FFD000]/80 opacity-80 hover:opacity-100'
+                }`}
+              >
+                <Store className="w-6 h-6 text-[#FFD000] shrink-0" />
+                <span className="text-xs font-extrabold text-white text-left leading-tight">
+                  Restaurant<br />Owner
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSelectRole('rider')}
+                className={`rounded-2xl py-2.5 px-3 border-2 flex items-center justify-center gap-2.5 transition cursor-pointer ${
+                  !isVendor
+                    ? 'border-[#FFD000] bg-[#FFD000]/15 shadow-[0_0_18px_rgba(255,208,0,0.22)]'
+                    : 'border-[#FFD000]/45 bg-[#0A1B33] hover:border-[#FFD000]/80 opacity-80 hover:opacity-100'
+                }`}
+              >
+                <Bike className="w-6 h-6 text-[#FFD000] shrink-0" />
+                <span className="text-xs font-extrabold text-white text-left leading-tight">
+                  Rider<br />Partner
+                </span>
+              </button>
             </div>
 
-            <form onSubmit={handlePasswordLogin} className="space-y-3.5">
-              <div>
-                <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">
-                  Registered Email, Username or Mobile Number
-                </label>
+            <p className="text-xs text-center text-slate-300 font-medium">
+              Access your {isVendor ? 'Restaurant Owner' : 'Rider Partner'} account
+            </p>
+
+            {/* Login Form */}
+            <form onSubmit={handlePasswordLogin} className="space-y-3">
+              <div className="relative">
+                <User className="w-4 h-4 text-slate-300 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="rider@vride.in or vendor@vride.in"
+                  placeholder={isVendor ? 'vendor@vride.in or mobile number' : 'rider@vride.in or mobile number'}
                   required
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#FFD000]"
+                  className="w-full pl-11 pr-4 py-3 rounded-full bg-[#0B1D36] border border-white/25 text-xs font-semibold text-white placeholder:text-slate-400 focus:outline-none focus:border-[#FFD000] focus:ring-1 focus:ring-[#FFD000]"
                 />
               </div>
 
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[10px] font-bold uppercase text-gray-500">Password</label>
-                  <button
-                    type="button"
-                    onClick={() => setShowForgot(true)}
-                    className="text-[11px] font-bold text-amber-700 hover:underline"
-                  >
-                    Forgot Password?
-                  </button>
-                </div>
                 <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-300 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type={showPass ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter your password"
+                    placeholder="Password"
                     required
-                    className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-gray-200 text-xs font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#FFD000]"
+                    className="w-full pl-11 pr-11 py-3 rounded-full bg-[#0B1D36] border border-white/25 text-xs font-semibold text-white placeholder:text-slate-400 focus:outline-none focus:border-[#FFD000] focus:ring-1 focus:ring-[#FFD000]"
                   />
                   <button
                     type="button"
-                    onClick={() => setShowPass(!showPass)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700"
+                    aria-label={showPass ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowPass((p) => !p)}
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-300 hover:text-white cursor-pointer"
                   >
                     {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <div className="flex justify-end mt-1.5 pr-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowForgot(true)}
+                    className="text-xs font-bold text-[#FFD000] hover:underline cursor-pointer"
+                  >
+                    Forgot Password?
                   </button>
                 </div>
               </div>
 
               {error && (
-                <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-[11px] text-red-700 font-bold">
+                <div className="p-2.5 rounded-2xl bg-red-500/15 border border-red-400/50 text-[11px] text-red-200 font-bold text-center">
                   {error}
                 </div>
               )}
@@ -145,26 +204,70 @@ export const PartnerLoginPage = () => {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3 rounded-2xl bg-[#FFD000] hover:bg-yellow-400 text-black font-black text-xs flex items-center justify-center gap-2 shadow-md transition"
+                className="w-full py-3 rounded-full bg-[#FFD000] hover:bg-[#f5c700] active:scale-[0.99] text-[#051225] font-black text-sm flex items-center justify-center gap-2 shadow-[0_6px_18px_rgba(255,208,0,0.3)] transition cursor-pointer"
               >
-                <Lock className="w-3.5 h-3.5" />
-                <span>{loading ? 'Verifying Partner...' : 'Sign In to Partner Portal'}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <span>{loading ? 'Verifying Partner...' : 'Login'}</span>
+                <ArrowRight className="w-4 h-4" />
               </button>
             </form>
 
-            <div className="mt-3">
-              <GoogleSignInButton
-                loginPortal="partner"
-                onError={setError}
-                onAuthSuccess={(res) => {
-                  loginWithSession(res.token, res.user);
-                  navigate(getDashboardPathForRole(res.user.role));
-                }}
-              />
+            {/* Google Sign-In */}
+            <GoogleSignInButton
+              loginPortal="partner"
+              label="Continue with Google"
+              showDivider={false}
+              buttonClassName="w-full py-2.5 px-4 rounded-full bg-white hover:bg-gray-100 text-[#051225] font-bold text-xs flex items-center justify-center gap-2.5 shadow-sm transition cursor-pointer disabled:opacity-60"
+              onError={setError}
+              onAuthSuccess={(res) => {
+                loginWithSession(res.token, res.user);
+                if (res.user.status && res.user.status !== 'approved') {
+                  navigate('/application-status', { replace: true });
+                  return;
+                }
+                navigate(getDashboardPathForRole(res.user.role), { replace: true });
+              }}
+            />
+
+            {/* New to V Ride? Divider */}
+            <div className="flex items-center gap-3 pt-1">
+              <div className="flex-1 h-px bg-white/15" />
+              <span className="text-xs font-bold text-slate-300">New to V Ride?</span>
+              <div className="flex-1 h-px bg-white/15" />
             </div>
-          </>
-        )}
+
+            {/* Register / Onboard Button */}
+            <button
+              type="button"
+              onClick={() => { setMode('register'); setError(''); }}
+              className="w-full py-3 rounded-full border-2 border-[#FFD000] bg-[#0B1D36]/80 hover:bg-[#FFD000]/15 text-white font-black text-xs flex items-center justify-center gap-2 transition cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4 text-[#FFD000]" />
+              <span>Register / Onboard</span>
+            </button>
+
+            {/* Track Existing Application Status */}
+            <div className="flex justify-center pt-0.5 pb-2">
+              <button
+                type="button"
+                onClick={() => { setMode('track'); setError(''); }}
+                className="px-5 py-2.5 rounded-full border border-white/20 bg-[#0B1D36]/60 hover:bg-white/10 text-slate-200 text-xs font-semibold inline-flex items-center gap-2 transition cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5 text-[#FFD000]" />
+                <span>Track Existing Application Status</span>
+                <span className="text-slate-400">&gt;</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom-Right Yellow Curved Accent matching reference */}
+        <svg
+          viewBox="0 0 180 60"
+          className="pointer-events-none absolute bottom-0 right-0 w-36 h-12"
+          preserveAspectRatio="none"
+        >
+          <path d="M180,0 C145,28 85,48 0,60 L180,60 Z" fill="#FFD000" />
+        </svg>
       </div>
 
       <ForgotPasswordModal
@@ -172,7 +275,7 @@ export const PartnerLoginPage = () => {
         onClose={() => setShowForgot(false)}
         defaultIdentifier={identifier}
       />
-    </AuthLayoutShell>
+    </div>
   );
 };
 

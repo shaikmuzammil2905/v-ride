@@ -4,13 +4,14 @@ import {
   FileText, MapPin, Building2, User, Bike, Store, ShieldAlert, Download
 } from 'lucide-react';
 import { strictApiRequest } from '../../services/api';
+import CustomSelect from '../common/CustomSelect';
 
 const TABS = [
   { id: 'all', label: 'All Applications' },
   { id: 'new', label: 'New Applications' },
   { id: 'pending', label: 'Pending' },
-  { id: 'under_review', label: 'Under Review' },
-  { id: 'approved', label: 'Approved' },
+  { id: 'under_review', label: 'In Progress' },
+  { id: 'approved', label: 'Completed (Approved)' },
   { id: 'declined', label: 'Declined' }
 ];
 
@@ -216,15 +217,16 @@ export const AdminApprovalsModule = ({ applications = [], onRefresh, showToast }
               className="w-full pl-8 pr-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold"
             />
           </div>
-          <select
+          <CustomSelect
+            className="w-48 shrink-0"
             value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-gray-200 text-xs font-bold bg-white"
-          >
-            <option value="all">All Types</option>
-            <option value="restaurant">Restaurant / Vendor</option>
-            <option value="rider">Rider Partner</option>
-          </select>
+            onChange={(val) => setTypeFilter(val)}
+            options={[
+              { value: 'all', label: 'All Types' },
+              { value: 'restaurant', label: 'Restaurant / Vendor' },
+              { value: 'rider', label: 'Rider Partner' }
+            ]}
+          />
         </div>
       </div>
 
@@ -447,49 +449,66 @@ export const AdminApprovalsModule = ({ applications = [], onRefresh, showToast }
                 </div>
               )}
 
-              {/* Action Buttons */}
-              {selectedApp.status === 'approved' ? (
-                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 font-black text-center flex items-center justify-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Application Approved &amp; Active</span>
-                </div>
-              ) : (
-                <>
-                  <div className="grid grid-cols-2 gap-2 pt-1">
+              {/* Stage & Status Controls */}
+              <div className="pt-2 border-t space-y-2">
+                <span className="text-[10px] font-black uppercase text-gray-500 block">
+                  Update Application Status
+                </span>
+
+                {selectedApp.status === 'approved' && (
+                  <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 font-black text-center flex items-center justify-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Completed &amp; Active</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  {selectedApp.status !== 'pending' && (
                     <button
                       type="button"
                       disabled={actionLoading}
-                      onClick={() => handleDecision(selectedApp, 'approved', 'Verified and approved by Admin')}
-                      className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black flex items-center justify-center gap-1 cursor-pointer"
+                      onClick={() => handleDecision(selectedApp, 'pending', 'Application set to Pending verification')}
+                      className="py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-black flex items-center justify-center gap-1 cursor-pointer"
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Approve</span>
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>Mark Pending</span>
                     </button>
-                    {!['declined', 'rejected'].includes(String(selectedApp.status || '').toLowerCase()) && (
-                      <button
-                        type="button"
-                        disabled={actionLoading}
-                        onClick={() => { setDeclineError(''); setDeclineReason(''); setDeclineModalOpen(true); }}
-                        className="py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-black flex items-center justify-center gap-1 cursor-pointer"
-                      >
-                        <XCircle className="w-3.5 h-3.5" />
-                        <span>Decline</span>
-                      </button>
-                    )}
-                  </div>
+                  )}
                   {selectedApp.status !== 'under_review' && (
                     <button
                       type="button"
                       disabled={actionLoading}
-                      onClick={() => handleDecision(selectedApp, 'under_review', 'Moved to Under Review for additional verification')}
-                      className="w-full py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 font-black flex items-center justify-center gap-1 cursor-pointer"
+                      onClick={() => handleDecision(selectedApp, 'under_review', 'Verification In Progress')}
+                      className="py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-black flex items-center justify-center gap-1 cursor-pointer"
                     >
                       <Clock className="w-3.5 h-3.5" />
-                      <span>Move to Under Review</span>
+                      <span>In Progress</span>
                     </button>
                   )}
-                </>
-              )}
+                  {selectedApp.status !== 'approved' && (
+                    <button
+                      type="button"
+                      disabled={actionLoading}
+                      onClick={() => handleDecision(selectedApp, 'approved', 'Verification completed and approved by Admin')}
+                      className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Completed (Approve)</span>
+                    </button>
+                  )}
+                  {!['declined', 'rejected'].includes(String(selectedApp.status || '').toLowerCase()) && (
+                    <button
+                      type="button"
+                      disabled={actionLoading}
+                      onClick={() => { setDeclineError(''); setDeclineReason(''); setDeclineModalOpen(true); }}
+                      className="py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-black flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      <span>Decline</span>
+                    </button>
+                  )}
+                </div>
+              </div>
 
               {Array.isArray(selectedApp.verificationHistory) && selectedApp.verificationHistory.length > 0 && (
                 <div className="pt-2 border-t space-y-1.5">

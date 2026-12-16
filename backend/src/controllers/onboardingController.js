@@ -647,8 +647,8 @@ export const onboardingController = {
       const { decision, remarks = '' } = req.body;
       const normalizedDecision = decision === 'rejected' ? 'declined' : decision;
 
-      if (!['approved', 'declined', 'under_review'].includes(normalizedDecision)) {
-        return res.status(400).json({ success: false, message: 'Invalid decision. Must be approved, declined, or under_review.' });
+      if (!['pending', 'under_review', 'approved', 'declined'].includes(normalizedDecision)) {
+        return res.status(400).json({ success: false, message: 'Invalid decision. Must be pending, under_review, approved, or declined.' });
       }
       if (normalizedDecision === 'declined' && !String(remarks).trim()) {
         return res.status(400).json({ success: false, message: 'A rejection reason is mandatory when declining an application.' });
@@ -671,10 +671,12 @@ export const onboardingController = {
               status: normalizedDecision,
               action:
                 normalizedDecision === 'approved'
-                  ? 'Application Approved'
+                  ? 'Verification Completed & Approved'
                   : normalizedDecision === 'declined'
-                  ? 'Application Declined'
-                  : 'Moved to Under Review',
+                    ? 'Application Declined'
+                    : normalizedDecision === 'pending'
+                      ? 'Marked as Pending Verification'
+                      : 'Verification In Progress (Under Review)',
               adminId,
               actor: adminName,
               remarks: String(remarks).trim(),
@@ -759,10 +761,12 @@ export const onboardingController = {
           status: normalizedDecision,
           action:
             normalizedDecision === 'approved'
-              ? 'Application Approved'
+              ? 'Verification Completed & Approved'
               : normalizedDecision === 'declined'
-              ? 'Application Declined'
-              : 'Moved to Under Review',
+                ? 'Application Declined'
+                : normalizedDecision === 'pending'
+                  ? 'Marked as Pending Verification'
+                  : 'Verification In Progress (Under Review)',
           adminId,
           actor: adminName,
           remarks: String(remarks).trim(),

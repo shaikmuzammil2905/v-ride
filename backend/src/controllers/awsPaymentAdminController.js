@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { query, withTransaction } from '../config/db.js';
 import { emitSocketEvent } from '../config/socket.js';
 import { doesRideMatchRiderZone } from '../services/boundaryService.js';
+import { dispatchNotification } from '../services/notificationService.js';
 import {
   uploadBufferToS3,
   listS3Media,
@@ -379,15 +380,43 @@ export const menuItemsCrud = {
     return baseMenuItemsCrud.create(req, res);
   },
   update: async (req, res) => {
+    const prevRows = await query('SELECT id, name, restaurant_id, is_available FROM menu_items WHERE id = $1 LIMIT 1', [req.params.id]);
+    const prevItem = prevRows.rows[0];
     if (req.authUser?.role === 'vendor') {
       const restId = req.authUser.restaurantId || req.authUser.id;
-      const { rows } = await query('SELECT restaurant_id FROM menu_items WHERE id = $1 LIMIT 1', [req.params.id]);
-      if (!rows[0]) return res.status(404).json({ success: false, message: 'menu_items item not found' });
-      if (rows[0].restaurant_id !== restId) {
+      if (!prevItem) return res.status(404).json({ success: false, message: 'menu_items item not found' });
+      if (prevItem.restaurant_id !== restId) {
         return res.status(403).json({ success: false, message: 'Access denied for this menu item' });
       }
       delete req.body?.restaurant_id;
       delete req.body?.restaurantId;
+    }
+    if (prevItem && req.body && req.body.is_available === false && prevItem.is_available !== false) {
+      await dispatchNotification({
+        title: `Low-Stock / Out-of-Stock Alert — ${prevItem.name}`,
+        message: `"${prevItem.name}" was marked unavailable/out of stock. Restock to resume customer orders.`,
+        targetRole: prevItem.restaurant_id,
+        userId: prevItem.restaurant_id,
+        socketRoom: `vendor:${prevItem.restaurant_id}`,
+        category: 'stock',
+        channels: ['in_app', 'push', 'whatsapp'],
+        meta: { itemId: prevItem.id, itemName: prevItem.name }
+      });
+    }
+    if (prevItem && req.body?.approval_status && ['approved', 'rejected'].includes(String(req.body.approval_status).toLowerCase())) {
+      const appStatus = String(req.body.approval_status).toLowerCase();
+      await dispatchNotification({
+        title: `Product ${appStatus === 'approved' ? 'Approved' : 'Rejected'} — ${prevItem.name}`,
+        message: appStatus === 'approved'
+          ? `Your menu item "${prevItem.name}" was approved by Admin and is live.`
+          : `Your menu item "${prevItem.name}" was rejected by Admin.${req.body.admin_note ? ` Reason: ${req.body.admin_note}` : ''}`,
+        targetRole: prevItem.restaurant_id,
+        userId: prevItem.restaurant_id,
+        socketRoom: `vendor:${prevItem.restaurant_id}`,
+        category: 'approval',
+        channels: ['in_app', 'push', 'email'],
+        meta: { itemId: prevItem.id, itemName: prevItem.name, status: appStatus }
+      });
     }
     return baseMenuItemsCrud.update(req, res);
   },
@@ -430,7 +459,7 @@ export const pricingCrud = {
              ON CONFLICT (key) DO UPDATE SET value = $1::jsonb, updated_at = NOW()`,
             [JSON.stringify(nextVal)]
           );
-        } catch (_) {}
+        } catch (_) { }
       }
       return origJson(body);
     };
@@ -444,7 +473,24 @@ export const payoutsCrud = {
     const nextStatus = String(req.body?.status || '').trim().toLowerCase();
     const isApproving = ['approved', 'paid', 'settled'].includes(nextStatus);
     if (!isApproving) {
-      return basePayoutsCrud.update(req, res);
+      const { rows: rejRows } = await query(
+        `UPDATE payouts SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
+        [req.body.status, req.params.id]
+      );
+      const updatedPayout = rejRows[0];
+      if (!updatedPayout) return res.status(404).json({ success: false, message: 'Payout not found' });
+      const rolePrefix = updatedPayout.type === 'vendor' ? 'vendor' : 'rider';
+      await dispatchNotification({
+        title: `Withdrawal ${String(req.body.status || 'Updated').toUpperCase()} — ₹${Number(updatedPayout.amount || 0)}`,
+        message: `Your withdrawal request #${updatedPayout.id} for ₹${Number(updatedPayout.amount || 0)} is now "${updatedPayout.status}".`,
+        targetRole: updatedPayout.partner_id,
+        userId: updatedPayout.partner_id,
+        socketRoom: `${rolePrefix}:${updatedPayout.partner_id}`,
+        category: 'withdrawal',
+        channels: ['in_app', 'push', 'whatsapp', 'sms', 'email'],
+        meta: { payoutId: updatedPayout.id, amount: Number(updatedPayout.amount || 0), status: updatedPayout.status }
+      });
+      return res.json({ success: true, data: updatedPayout });
     }
     try {
       const result = await withTransaction(async (client) => {
@@ -493,6 +539,20 @@ export const payoutsCrud = {
       if (result.error) {
         return res.status(result.status || 400).json({ success: false, message: result.error });
       }
+      if (result.data) {
+        const p = result.data;
+        const rolePrefix = p.type === 'vendor' ? 'vendor' : 'rider';
+        await dispatchNotification({
+          title: `Withdrawal ${String(p.status || 'Approved').toUpperCase()} — ₹${Number(p.amount || 0)}`,
+          message: `Payout #${p.id} of ₹${Number(p.amount || 0)} has been ${p.status} to ${p.bank_account || 'your account'}.`,
+          targetRole: p.partner_id,
+          userId: p.partner_id,
+          socketRoom: `${rolePrefix}:${p.partner_id}`,
+          category: 'withdrawal',
+          channels: ['in_app', 'push', 'whatsapp', 'sms', 'email'],
+          meta: { payoutId: p.id, amount: Number(p.amount || 0), status: p.status }
+        });
+      }
       return res.json({ success: true, ...result });
     } catch (err) {
       console.error('payoutsCrud.update error:', err);
@@ -510,7 +570,75 @@ export const ticketsCrud = {
     return res.json({ success: true, data: rows });
   },
   create: baseTicketsCrud.create,
-  update: baseTicketsCrud.update,
+  update: async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { status, admin_reply, adminReply, priority } = req.body || {};
+      const replyText = admin_reply ?? adminReply ?? null;
+      const { rows } = await query(
+        `UPDATE support_tickets
+         SET status = COALESCE($1, status),
+             admin_reply = COALESCE($2, admin_reply),
+             priority = COALESCE($3, priority),
+             updated_at = NOW()
+         WHERE id = $4
+         RETURNING *`,
+        [status ?? null, replyText, priority ?? null, id]
+      );
+      const updated = rows[0];
+      if (!updated) return res.status(404).json({ success: false, message: 'Support ticket not found' });
+
+      // Broadcast live ticket update so Customer / Vendor / Rider UI updates immediately
+      emitSocketEvent(null, 'ticket:updated', updated);
+
+      // Save & push notification to the ticket owner when Admin replies or resolves
+      if (replyText || String(updated.status || '').toLowerCase() === 'resolved') {
+        const notifId = 'ntf_' + uuidv4().slice(0, 8);
+        const notifTitle =
+          String(updated.status || '').toLowerCase() === 'resolved'
+            ? `Support Ticket Resolved — ${updated.subject}`
+            : `Support Reply — ${updated.subject}`;
+        const notifMsg = replyText
+          ? `Ticket #${updated.id} (${updated.status || 'updated'}) · Support Team: ${replyText}`
+          : `Ticket #${updated.id} has been marked as ${updated.status}.`;
+        const targetUid = updated.user_id || updated.role || 'all';
+        await query(
+          `INSERT INTO notifications (id, title, message, target_role) VALUES ($1, $2, $3, $4)`,
+          [notifId, notifTitle, notifMsg, targetUid]
+        );
+        const notifPayload = {
+          id: notifId,
+          title: notifTitle,
+          message: notifMsg,
+          desc: notifMsg,
+          targetRole: targetUid,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          createdAt: new Date().toISOString(),
+          read: false
+        };
+        const rolePrefix = updated.role === 'rider' ? 'rider' : updated.role === 'vendor' ? 'vendor' : 'customer';
+        if (updated.user_id) {
+          emitSocketEvent(`${rolePrefix}:${updated.user_id}`, 'notification:new', notifPayload);
+          try {
+            const { rows: accRows } = await query(
+              'SELECT profile_id, restaurant_id FROM auth_accounts WHERE id = $1 LIMIT 1',
+              [updated.user_id]
+            );
+            const linkedId = accRows[0]?.restaurant_id || accRows[0]?.profile_id;
+            if (linkedId && linkedId !== updated.user_id) {
+              emitSocketEvent(`${rolePrefix}:${linkedId}`, 'notification:new', notifPayload);
+            }
+          } catch { }
+        } else {
+          emitSocketEvent(null, 'notification:new', notifPayload);
+        }
+      }
+
+      return res.json({ success: true, data: updated });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err.message || 'Unable to update ticket' });
+    }
+  },
   remove: async (req, res) => {
     const isAdmin = ['admin', 'super_admin'].includes(req.authUser?.role);
     if (!isAdmin) {

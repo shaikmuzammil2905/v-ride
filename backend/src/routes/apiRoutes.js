@@ -28,8 +28,11 @@ import {
   unifiedAuthController,
   riderPanelController,
   vendorPanelController,
-  adminGovernanceController
+  adminGovernanceController,
+  globalCategoriesAdminController,
+  adminPromoApprovalController
 } from '../controllers/unifiedPartnerController.js';
+import { notificationController } from '../services/notificationService.js';
 import {
   authSystemController,
   requireAuth,
@@ -208,9 +211,24 @@ router.get('/vendor/:id/categories', requireAuth, requireRole('vendor', 'admin')
 router.post('/vendor/:id/categories', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.categoriesCrud.create);
 router.put('/vendor/:id/categories/:catId', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.categoriesCrud.update);
 router.delete('/vendor/:id/categories/:catId', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.categoriesCrud.remove);
+router.get('/vendor/:id/category-requests', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.categoryRequestsCrud.list);
+router.post('/vendor/:id/category-requests', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.categoryRequestsCrud.create);
+router.get('/admin/food-categories', requireAuth, requireRole('admin', 'super_admin'), globalCategoriesAdminController.list);
+router.post('/admin/food-categories', requireAuth, requireRole('admin', 'super_admin'), globalCategoriesAdminController.create);
+router.put('/admin/food-categories/:id', requireAuth, requireRole('admin', 'super_admin'), globalCategoriesAdminController.update);
+router.delete('/admin/food-categories/:id', requireAuth, requireRole('admin', 'super_admin'), globalCategoriesAdminController.remove);
+router.get('/admin/category-requests', requireAuth, requireRole('admin', 'super_admin'), globalCategoriesAdminController.listRequests);
+router.put('/admin/category-requests/:id', requireAuth, requireRole('admin', 'super_admin'), globalCategoriesAdminController.decideRequest);
+router.get('/admin/vendor-promos', requireAuth, requireRole('admin', 'super_admin'), adminPromoApprovalController.listVendorPromos);
+router.put('/admin/vendor-promos/:promoType/:id/decide', requireAuth, requireRole('admin', 'super_admin'), adminPromoApprovalController.decideVendorPromo);
 router.get('/vendor/:id/offers', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.offersCrud.list);
 router.post('/vendor/:id/offers', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.offersCrud.create);
 router.put('/vendor/:id/offers/:offerId', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.offersCrud.update);
+router.delete('/vendor/:id/offers/:offerId', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.offersCrud.remove);
+router.get('/vendor/:id/coupons', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.couponsCrud.list);
+router.post('/vendor/:id/coupons', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.couponsCrud.create);
+router.put('/vendor/:id/coupons/:couponId', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.couponsCrud.update);
+router.delete('/vendor/:id/coupons/:couponId', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.couponsCrud.remove);
 router.get('/vendor/:id/reviews', requireAuth, requireRole('vendor', 'admin'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.reviewsCrud.list);
 router.post('/vendor/:id/reviews/:reviewId/reply', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.reviewsCrud.reply);
 router.post('/vendor/:id/reviews/:reviewId/report', requireAuth, requireRole('vendor'), requireActiveAccount, requireVendorAccess('id'), vendorPanelController.reviewsCrud.report);
@@ -258,6 +276,12 @@ router.put('/admin/onboarding/:type/:id/decision', requireAuth, requireRole('adm
 // --- CMS & Support Panel Routes ---
 router.get('/cms/banners', cmsController.getBanners);
 router.get('/cms/coupons', cmsController.getCoupons);
+router.get('/cms/notifications', cmsController.getNotifications);
+router.put('/notifications/mark-all-read', requireAuth, notificationController.markAllRead);
+router.put('/notifications/:id/read', requireAuth, notificationController.markRead);
+router.get('/notifications/preferences', requireAuth, notificationController.getPreferences);
+router.put('/notifications/preferences', requireAuth, notificationController.updatePreferences);
+router.get('/admin/notification-logs', requireAuth, requireRole('admin', 'super_admin'), notificationController.getDeliveryLogs);
 router.post('/support/ticket', requireAuth, cmsController.submitTicket);
 router.get('/support/tickets', requireAuth, ticketsCrud.list);
 router.put('/support/tickets/:id', requireAuth, requireRole('admin', 'super_admin'), ticketsCrud.update);

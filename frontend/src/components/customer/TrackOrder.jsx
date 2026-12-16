@@ -105,11 +105,12 @@ export const TrackOrder = ({ onBack, onNavigateHome }) => {
     accepted_by_rider: 3,
     picked_up: 3,
     arriving: 4,
-    delivered: 4,
-    completed: 4
+    delivered: 5,
+    completed: 5
   };
-  const stepNum = statusStepMap[activeFoodOrder?.status] || activeFoodOrder?.currentStep || 1;
-  const progressWidths = { 1: '0%', 2: '33%', 3: '66%', 4: '100%' };
+  const currentStatusLower = String(activeFoodOrder?.status || 'placed').toLowerCase();
+  const stepNum = statusStepMap[currentStatusLower] || activeFoodOrder?.currentStep || 1;
+  const progressWidths = { 1: '0%', 2: '25%', 3: '50%', 4: '75%', 5: '100%' };
   const orderItems = Array.isArray(activeFoodOrder?.items) ? activeFoodOrder.items : [];
   const totalItemCount = orderItems.reduce((sum, i) => sum + Number(i.quantity || i.qty || 1), 0);
   const partnerName = activeFoodOrder?.partnerName || 'Assigning Rider...';
@@ -190,12 +191,12 @@ export const TrackOrder = ({ onBack, onNavigateHome }) => {
           </p>
         </div>
 
-        {/* Stepper Progress: Order Placed -> Preparing -> Picked Up -> Arriving */}
+        {/* Stepper Progress: Order Placed -> Preparing -> Picked Up -> Arriving -> Delivered */}
         <div className="py-2">
           <div className="relative flex items-center justify-between">
             <div className="absolute top-1/2 left-0 right-0 h-1 bg-gray-200 -translate-y-1/2 z-0"></div>
             <div
-              className="absolute top-1/2 left-0 h-1 bg-vride-yellow -translate-y-1/2 z-0 transition-all"
+              className={`absolute top-1/2 left-0 h-1 -translate-y-1/2 z-0 transition-all ${stepNum >= 5 ? 'bg-emerald-500' : 'bg-vride-yellow'}`}
               style={{ width: progressWidths[stepNum] || '0%' }}
             ></div>
 
@@ -203,17 +204,30 @@ export const TrackOrder = ({ onBack, onNavigateHome }) => {
               { step: 1, label: 'Order Placed' },
               { step: 2, label: 'Preparing' },
               { step: 3, label: 'Picked Up' },
-              { step: 4, label: 'Arriving' }
+              { step: 4, label: 'Arriving' },
+              { step: 5, label: 'Delivered' }
             ].map((s) => {
               const doneOrCurrent = stepNum >= s.step;
               const isCurrent = stepNum === s.step;
+              const isDeliveredFinal = stepNum >= 5;
               return (
                 <div key={s.step} className="relative z-10 flex flex-col items-center">
                   <span
-                    className={`w-4 h-4 rounded-full border-2 border-white ${doneOrCurrent ? 'bg-vride-yellow ring-2 ring-yellow-400' : 'bg-gray-300'
-                      } ${isCurrent ? 'animate-pulse' : ''}`}
+                    className={`w-4 h-4 rounded-full border-2 border-white ${
+                      isDeliveredFinal
+                        ? 'bg-emerald-500 ring-2 ring-emerald-200'
+                        : doneOrCurrent
+                          ? 'bg-vride-yellow ring-2 ring-yellow-400'
+                          : 'bg-gray-300'
+                    } ${isCurrent && !isDeliveredFinal ? 'animate-pulse' : ''}`}
                   ></span>
-                  <span className={`text-[10px] font-bold mt-1 ${doneOrCurrent ? 'text-gray-900' : 'text-gray-400'}`}>
+                  <span className={`text-[10px] font-bold mt-1 ${
+                    isDeliveredFinal && s.step === 5
+                      ? 'text-emerald-700 font-black'
+                      : doneOrCurrent
+                        ? 'text-gray-900'
+                        : 'text-gray-400'
+                  }`}>
                     {s.label}
                   </span>
                 </div>
@@ -238,7 +252,13 @@ export const TrackOrder = ({ onBack, onNavigateHome }) => {
             )}
             <div className="min-w-0">
               <h3 className="font-extrabold text-sm text-gray-900 truncate">
-                {activeFoodOrder?.partner_name ? partnerName : 'Finding a Delivery Partner'}
+                {activeFoodOrder?.partner_name
+                  ? partnerName
+                  : ['delivered', 'completed'].includes(String(activeFoodOrder?.status || '').toLowerCase())
+                    ? 'Delivered by Restaurant Partner'
+                    : ['rejected', 'cancelled'].includes(String(activeFoodOrder?.status || '').toLowerCase())
+                      ? 'Order Cancelled'
+                      : 'Finding a Delivery Partner'}
               </h3>
               {activeFoodOrder?.partner_name ? (
                 <div className="flex items-center gap-1 text-xs text-gray-500 mt-0.5">
@@ -252,9 +272,11 @@ export const TrackOrder = ({ onBack, onNavigateHome }) => {
                 </div>
               ) : (
                 <p className="text-[11px] text-gray-500 mt-0.5">
-                  {['ready', 'ready_for_pickup'].includes(String(activeFoodOrder?.status || '').toLowerCase())
-                    ? 'Order is ready! Waiting for a nearby rider to accept'
-                    : 'Assigned once restaurant marks order ready'}
+                  {['delivered', 'completed'].includes(String(activeFoodOrder?.status || '').toLowerCase())
+                    ? `${activeFoodOrder?.restaurant_name || 'Restaurant'} completed delivery`
+                    : ['ready', 'ready_for_pickup'].includes(String(activeFoodOrder?.status || '').toLowerCase())
+                      ? 'Order is ready! Waiting for a nearby rider to accept'
+                      : 'Assigned once restaurant marks order ready'}
                 </p>
               )}
             </div>

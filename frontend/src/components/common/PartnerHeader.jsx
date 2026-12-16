@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
-import { Bell, Menu, LogOut, CheckCheck, X } from 'lucide-react';
+import { Bell, Menu, LogOut, CheckCheck, X, ArrowLeft, ChevronRight, Settings } from 'lucide-react';
+import { apiRequest } from '../../services/api';
+import NotificationTicketDetails, { NotificationMetaSummary } from './NotificationTicketDetails';
+import NotificationPreferencesPanel from './NotificationPreferencesPanel';
 
 /**
  * Unified V RIDE Partner Header shared across Rider, Vendor, and Admin panels.
@@ -15,33 +18,43 @@ export const PartnerHeader = ({
 }) => {
   const [showNotif, setShowNotif] = useState(false);
   const [selectedNotif, setSelectedNotif] = useState(null);
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const [showPrefs, setShowPrefs] = useState(false);
+  const [filterTab, setFilterTab] = useState('all'); // 'all' | 'unread' | 'read'
+  const [localReadIds, setLocalReadIds] = useState(() => new Set());
+  const isNotifRead = (n) => Boolean(n.read || n.is_read || localReadIds.has(n.id));
+  const unreadCount = notifications.filter((n) => !isNotifRead(n)).length;
+  const readCount = notifications.length - unreadCount;
+  const filteredNotifications = notifications.filter((n) => {
+    if (filterTab === 'unread') return !isNotifRead(n);
+    if (filterTab === 'read') return isNotifRead(n);
+    return true;
+  });
 
   return (
     <>
-      <header className="bg-[#10151F] text-white px-4 py-2.5 border-b border-white/10 flex items-center justify-between sticky top-0 z-30 h-14">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="bg-[#10151F] text-white px-3.5 sm:px-5 py-2.5 border-b border-white/10 flex items-center justify-between gap-3 sticky top-0 z-30 min-h-[60px] shadow-md">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
           {onToggleMenu && (
             <button
               type="button"
               onClick={onToggleMenu}
-              className="p-1.5 rounded-xl hover:bg-white/10 text-white active:scale-95 transition"
+              className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-white flex items-center justify-center active:scale-95 transition shrink-0 cursor-pointer"
               aria-label="Open menu"
             >
               <Menu className="w-5 h-5" />
             </button>
           )}
-          <div className="w-8 h-8 rounded-lg bg-[#FFD000] text-[#10151F] flex items-center justify-center font-black text-base shrink-0 shadow-xs">
+          <div className="w-9 h-9 rounded-xl bg-[#FFD000] text-[#10151F] flex items-center justify-center font-black text-base shrink-0 shadow-sm">
             V
           </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1 min-w-0">
-              <span className="font-black text-xs sm:text-sm tracking-wide text-white leading-none whitespace-nowrap">V RIDE</span>
-              <span className="text-[8px] font-black uppercase bg-[#FFD000]/20 text-[#FFD000] px-1.5 py-0.5 rounded whitespace-nowrap truncate max-w-[115px] sm:max-w-none">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-black text-sm tracking-wide text-white leading-none whitespace-nowrap">V RIDE</span>
+              <span className="text-[9px] font-black uppercase tracking-wider bg-[#FFD000]/15 text-[#FFD000] border border-[#FFD000]/30 px-2 py-0.5 rounded-md whitespace-nowrap">
                 {roleLabel}
               </span>
             </div>
-            <span className="text-[10px] text-gray-400 font-semibold truncate block mt-0.5">
+            <span className="text-[11px] text-gray-300 font-semibold truncate block mt-0.5 leading-tight">
               {userName}
             </span>
           </div>
@@ -57,7 +70,7 @@ export const PartnerHeader = ({
                 setShowNotif(!showNotif);
                 setSelectedNotif(null);
               }}
-              className="relative p-2 rounded-xl bg-white/10 hover:bg-white/15 text-white transition active:scale-95"
+              className="relative w-9 h-9 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white flex items-center justify-center transition active:scale-95 cursor-pointer"
               aria-label="Notifications"
             >
               <Bell className="w-4 h-4" />
@@ -67,83 +80,13 @@ export const PartnerHeader = ({
                 </span>
               )}
             </button>
-
-            {showNotif && (
-              <div className="fixed sm:absolute right-3 left-3 sm:left-auto sm:w-80 top-14 sm:top-11 bg-white text-gray-900 rounded-2xl shadow-2xl border border-gray-200 z-50 overflow-hidden">
-                <div className="px-4 py-3 bg-[#10151F] text-white flex items-center justify-between">
-                  <span className="text-xs font-black">Notifications ({unreadCount} unread)</span>
-                  <div className="flex items-center gap-2">
-                    {onMarkAllRead && (
-                      <button
-                        type="button"
-                        onClick={onMarkAllRead}
-                        className="text-[10px] font-bold text-[#FFD000] flex items-center gap-1 hover:underline"
-                      >
-                        <CheckCheck className="w-3.5 h-3.5" />
-                        <span>Mark all read</span>
-                      </button>
-                    )}
-                    <button type="button" onClick={() => setShowNotif(false)} className="text-gray-400 hover:text-white">
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-                <div className="max-h-80 overflow-y-auto divide-y divide-gray-100">
-                  {selectedNotif ? (
-                    <div className="p-4 space-y-2.5 bg-white">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedNotif(null)}
-                        className="text-[11px] font-black text-gray-500 hover:text-gray-900 flex items-center gap-1 cursor-pointer"
-                      >
-                        ← Back to all notifications
-                      </button>
-                      <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 space-y-1.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <h4 className="font-black text-xs text-gray-900">{selectedNotif.title}</h4>
-                          <span className="text-[10px] font-semibold text-gray-400 shrink-0">{selectedNotif.time}</span>
-                        </div>
-                        <p className="text-xs text-gray-700 leading-relaxed whitespace-pre-line">
-                          {selectedNotif.desc || selectedNotif.message || 'No additional details.'}
-                        </p>
-                      </div>
-                    </div>
-                  ) : notifications.length === 0 ? (
-                    <p className="p-4 text-xs text-gray-500 text-center">No notifications yet</p>
-                  ) : (
-                    notifications.map((n) => {
-                      const body = n.desc || n.message || '';
-                      return (
-                        <button
-                          key={n.id}
-                          type="button"
-                          onClick={() => setSelectedNotif(n)}
-                          className={`w-full text-left p-3 text-xs transition hover:bg-gray-50 cursor-pointer ${n.read ? 'bg-white' : 'bg-yellow-50/70'}`}
-                        >
-                          <div className="flex justify-between items-center gap-2">
-                            <span className="font-bold text-gray-900 truncate">{n.title}</span>
-                            <span className="text-[10px] text-gray-400 shrink-0">{n.time}</span>
-                          </div>
-                          {body && (
-                            <p className="text-[11px] text-gray-600 mt-0.5 line-clamp-2">{body}</p>
-                          )}
-                          <span className="text-[10px] font-bold text-amber-700 mt-1 inline-block">
-                            Tap for details →
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            )}
           </div>
 
           {onLogout && (
             <button
               type="button"
               onClick={onLogout}
-              className="p-2 rounded-xl bg-white/10 hover:bg-red-500/20 text-gray-200 hover:text-red-300 transition active:scale-95"
+              className="w-9 h-9 rounded-xl bg-white/10 hover:bg-red-500/20 border border-white/10 text-gray-200 hover:text-red-300 flex items-center justify-center transition active:scale-95 cursor-pointer"
               title="Logout"
             >
               <LogOut className="w-4 h-4" />
@@ -151,6 +94,160 @@ export const PartnerHeader = ({
           )}
         </div>
       </header>
+
+      {showNotif && (
+        <div className="fixed inset-0 z-50 bg-[#F5F6F8] text-gray-900 flex flex-col">
+          <div className="bg-[#10151F] text-white px-4 py-3.5 flex items-center justify-between gap-3 shrink-0 shadow-md">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (showPrefs) {
+                    setShowPrefs(false);
+                  } else if (selectedNotif) {
+                    setSelectedNotif(null);
+                  } else {
+                    setShowNotif(false);
+                  }
+                }}
+                className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 flex items-center justify-center active:scale-95 transition cursor-pointer shrink-0"
+                aria-label="Back"
+              >
+                <ArrowLeft className="w-4 h-4 text-white" />
+              </button>
+              <div className="min-w-0">
+                <h2 className="font-black text-sm tracking-wide text-white truncate">
+                  {showPrefs ? 'Notification Preferences' : selectedNotif ? 'Notification Details' : 'Notifications'}
+                </h2>
+                <p className="text-[11px] text-gray-400 font-medium">
+                  {showPrefs
+                    ? 'Manage Push, WhatsApp, SMS & Email'
+                    : selectedNotif
+                      ? selectedNotif.time || 'Recent'
+                      : `${notifications.length} total · ${unreadCount} unread`}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {!selectedNotif && !showPrefs && unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocalReadIds(new Set(notifications.map((n) => n.id)));
+                    apiRequest('/notifications/mark-all-read', { method: 'PUT' });
+                    if (onMarkAllRead) onMarkAllRead();
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FFD000]/15 border border-[#FFD000]/30 text-[#FFD000] text-[11px] font-black active:scale-95 transition cursor-pointer shrink-0"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  <span>Mark all read</span>
+                </button>
+              )}
+              {!selectedNotif && (
+                <button
+                  type="button"
+                  onClick={() => setShowPrefs((p) => !p)}
+                  className={`w-9 h-9 rounded-xl border flex items-center justify-center active:scale-95 transition cursor-pointer shrink-0 ${
+                    showPrefs ? 'bg-[#FFD000] border-[#FFD000] text-[#10151F]' : 'bg-white/10 hover:bg-white/15 border-white/10 text-white'
+                  }`}
+                  title="Notification Preferences"
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-3 max-w-2xl w-full mx-auto">
+            {showPrefs ? (
+              <NotificationPreferencesPanel />
+            ) : selectedNotif ? (
+              <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 shadow-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-100 text-amber-800">
+                    <Bell className="w-3 h-3" />
+                    <span>{/offer|coupon/i.test(selectedNotif.title || '') ? 'Offer & Promo' : /ticket|support/i.test(selectedNotif.title || '') ? 'Support' : 'Notification'}</span>
+                  </span>
+                  <span className="text-[11px] font-bold text-gray-400 shrink-0">{selectedNotif.time || 'Recent'}</span>
+                </div>
+                <h3 className="font-black text-base text-gray-900 leading-snug">{selectedNotif.title}</h3>
+                <p className="text-xs text-gray-700 leading-relaxed whitespace-pre-line">
+                  {selectedNotif.desc || selectedNotif.message || 'No additional details.'}
+                </p>
+                <NotificationMetaSummary notif={selectedNotif} />
+                <NotificationTicketDetails notif={selectedNotif} />
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-3 gap-1.5 bg-white p-1.5 rounded-2xl border border-gray-200 shadow-xs">
+                  {[
+                    { id: 'all', label: 'All', count: notifications.length },
+                    { id: 'unread', label: 'Unread', count: unreadCount },
+                    { id: 'read', label: 'Read', count: readCount }
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setFilterTab(tab.id)}
+                      className={`py-2 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                        filterTab === tab.id ? 'bg-[#10151F] text-[#FFD000]' : 'text-gray-600 hover:bg-gray-50'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${filterTab === tab.id ? 'bg-[#FFD000]/20 text-[#FFD000]' : 'bg-gray-100 text-gray-600'}`}>
+                        {tab.count}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                {filteredNotifications.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-gray-200 p-8 text-center space-y-2">
+                    <Bell className="w-8 h-8 text-gray-300 mx-auto" />
+                    <p className="text-sm font-black text-gray-700">No {filterTab === 'all' ? '' : filterTab} notifications</p>
+                  </div>
+                ) : (
+                  filteredNotifications.map((n) => {
+                    const body = n.desc || n.message || '';
+                    const isUnread = !isNotifRead(n);
+                    return (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => {
+                          setLocalReadIds((prev) => new Set([...prev, n.id]));
+                          setSelectedNotif(n);
+                          if (n.id) apiRequest(`/notifications/${n.id}/read`, { method: 'PUT' });
+                        }}
+                        className={`w-full text-left p-3.5 rounded-2xl border transition active:scale-[0.99] cursor-pointer flex items-center justify-between gap-3 ${
+                          isUnread
+                            ? 'bg-[#FFF8DB] border-[#FFD000] border-l-4 border-l-[#F59E0B] shadow-xs'
+                            : 'bg-white border-gray-200 hover:border-gray-300'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-2 min-w-0">
+                            {isUnread && <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />}
+                            <span className={`text-xs sm:text-sm truncate ${isUnread ? 'font-black text-gray-900' : 'font-semibold text-gray-800'}`}>
+                              {n.title}
+                            </span>
+                          </div>
+                          {body && <p className="text-xs text-gray-600 line-clamp-2 leading-snug">{body}</p>}
+                          <div className="flex items-center gap-2 pt-0.5">
+                            <span className="text-[10px] font-bold text-gray-400">{n.time}</span>
+                            <span className="text-[10px] font-bold text-blue-600">Tap for details →</span>
+                          </div>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-gray-400 shrink-0" />
+                      </button>
+                    );
+                  })
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </>
   );
 };

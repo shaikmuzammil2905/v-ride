@@ -499,6 +499,7 @@ export const GoogleSignInButton = ({
   loginPortal = 'customer',
   label = 'Continue with Google',
   showDivider = true,
+  buttonClassName = '',
   onAuthSuccess,
   onSelectAccount,
   onError
@@ -650,7 +651,7 @@ export const GoogleSignInButton = ({
           type="button"
           disabled={loading}
           onClick={handleContinueWithGoogle}
-          className="w-full py-2.5 px-4 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-800 font-bold text-xs flex items-center justify-center gap-2.5 shadow-xs transition cursor-pointer disabled:opacity-60"
+          className={buttonClassName || 'w-full py-2.5 px-4 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-800 font-bold text-xs flex items-center justify-center gap-2.5 shadow-xs transition cursor-pointer disabled:opacity-60'}
         >
           <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
             <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />

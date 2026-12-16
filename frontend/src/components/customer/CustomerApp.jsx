@@ -16,13 +16,14 @@ import OrdersHistory from './OrdersHistory';
 import SupportScreen from './SupportScreen';
 import ProfileScreen from './ProfileScreen';
 import WalletScreen from './WalletScreen';
+import NotificationsScreen from './NotificationsScreen';
 
 export const CustomerApp = () => {
   // Splash Screen State
   const [showSplash, setShowSplash] = useState(true);
 
   // Current screen state: 'home' | 'ride' | 'parcel' | 'food' | 'restaurant' | 'track' | 'orders' | 'support' | 'profile'
-  const { cartRestaurantId, locationConfirmed, setActiveRide, setActiveParcel, setActiveFoodOrder } = useApp();
+  const { cartRestaurantId, locationConfirmed, setActiveRide, setActiveParcel, setActiveFoodOrder, t } = useApp();
   const [currentScreen, setCurrentScreen] = useState('home');
   const [selectedRestaurantId, setSelectedRestaurantId] = useState('rest_paradise');
   const [openCartOnEnter, setOpenCartOnEnter] = useState(false);
@@ -36,11 +37,11 @@ export const CustomerApp = () => {
   // 5. Profile
   // (Wallet and Pick & Drop permanently removed)
   const bottomTabs = [
-    { id: 'home', label: 'Home', icon: Home, targetScreen: 'home' },
-    { id: 'rides', label: 'Rides', icon: Bike, targetScreen: 'ride' },
-    { id: 'food', label: 'Food', icon: UtensilsCrossed, targetScreen: 'food' },
-    { id: 'parcel', label: 'Parcel', icon: Package, targetScreen: 'parcel' },
-    { id: 'profile', label: 'Profile', icon: User, targetScreen: 'profile' }
+    { id: 'home', label: t('nav_home', 'Home'), icon: Home, targetScreen: 'home' },
+    { id: 'rides', label: t('nav_rides', 'Rides'), icon: Bike, targetScreen: 'ride' },
+    { id: 'food', label: t('nav_food', 'Food'), icon: UtensilsCrossed, targetScreen: 'food' },
+    { id: 'parcel', label: t('nav_parcel', 'Parcel'), icon: Package, targetScreen: 'parcel' },
+    { id: 'profile', label: t('nav_profile', 'Profile'), icon: User, targetScreen: 'profile' }
   ];
 
   const isTabActive = (tabId) => {
@@ -162,6 +163,8 @@ export const CustomerApp = () => {
         return <SupportScreen onBack={() => setCurrentScreen('home')} />;
       case 'wallet':
         return <WalletScreen onBack={() => setCurrentScreen('home')} />;
+      case 'notifications':
+        return <NotificationsScreen onBack={() => setCurrentScreen('home')} onNavigate={setCurrentScreen} />;
       case 'profile':
         return <ProfileScreen onNavigate={setCurrentScreen} />;
       default:

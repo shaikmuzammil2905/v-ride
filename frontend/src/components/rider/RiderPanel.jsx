@@ -6,6 +6,10 @@ import {
   Upload, CheckCircle2, X, Award, Edit3, Trash2
 } from 'lucide-react';
 import PartnerHeader from '../common/PartnerHeader';
+import PartnerBannerCarousel from '../common/PartnerBannerCarousel';
+import PartnerDocumentsSection from '../common/PartnerDocumentsSection';
+import LiveAiSupportChat from '../common/LiveAiSupportChat';
+import CustomSelect from '../common/CustomSelect';
 import {
   IncomingRequestScreen,
   RideInProgressScreen,
@@ -141,6 +145,10 @@ export const RiderPanel = ({ onLogout }) => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  useEffect(() => {
+    if (profileModal) window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [profileModal]);
+
   const switchTab = (tab) => {
     setWorkflowMode(null);
     setProfileModal(null);
@@ -150,6 +158,7 @@ export const RiderPanel = ({ onLogout }) => {
   };
 
   const [liveGps, setLiveGps] = useState({ lat: null, lng: null, label: '', active: false, statusText: '' });
+  const [partnerBanners, setPartnerBanners] = useState([]);
   const liveGpsRef = useRef(liveGps);
   const activeBoundaryRef = useRef(activeBoundary);
   const riderCityRef = useRef(rider.city);
@@ -197,11 +206,20 @@ export const RiderPanel = ({ onLogout }) => {
   // Sync with backend on mount + poll every 15s
   useEffect(() => {
     const syncRider = async () => {
-      const [dashRes, ridesRes, foodRes] = await Promise.all([
+      const [dashRes, ridesRes, foodRes, bannersRes] = await Promise.all([
         apiRequest(`/rider/${resolvedRiderId}/dashboard`),
         apiRequest('/rides'),
-        apiRequest('/food/orders')
+        apiRequest('/food/orders'),
+        apiRequest('/cms/banners')
       ]);
+
+      if (bannersRes?.success && Array.isArray(bannersRes.banners)) {
+        setPartnerBanners(
+          bannersRes.banners.filter((b) =>
+            b.active !== false && ['rider', 'partners'].includes(String(b.service || '').toLowerCase())
+          )
+        );
+      }
 
       if (dashRes?.success && dashRes.data) {
         const d = dashRes.data;
@@ -415,16 +433,17 @@ export const RiderPanel = ({ onLogout }) => {
     };
 
     const onJobStatusUpdate = (payload) => {
-      if (!payload?.jobId) return;
+      const targetJobId = payload?.jobId || payload?.orderId;
+      if (!targetJobId) return;
       const st = String(payload.status || '').toLowerCase();
       const takenByOther = payload.riderId && payload.riderId !== rider.id && ['accepted', 'accepted_by_rider', 'in_progress', 'in_transit'].includes(st);
-      const closed = ['cancelled', 'completed', 'delivered'].includes(st);
+      const closed = ['cancelled', 'completed', 'delivered', 'rejected'].includes(st);
       if (takenByOther || closed) {
-        setAvailableJobs((prev) => prev.filter((j) => j.id !== payload.jobId));
+        setAvailableJobs((prev) => prev.filter((j) => j.id !== targetJobId));
         setActiveJob((prev) => {
-          if (prev?.id === payload.jobId) {
+          if (prev?.id === targetJobId) {
             setWorkflowMode(null);
-            showToast(takenByOther ? 'Job was accepted by another rider.' : `Job #${payload.jobId} was ${st}.`);
+            showToast(takenByOther ? 'Job was accepted by another rider.' : `Job #${targetJobId} was ${st}.`);
             return null;
           }
           return prev;
@@ -432,7 +451,7 @@ export const RiderPanel = ({ onLogout }) => {
       } else if (payload.ride) {
         const nextMethod = payload.ride.payment_method || payload.ride.payment_mode || 'PENDING';
         setActiveJob((prev) => {
-          if (prev?.id !== payload.jobId) return prev;
+          if (prev?.id !== targetJobId) return prev;
           if (prev.paymentMethod !== nextMethod && nextMethod !== 'PENDING') {
             showToast(
               nextMethod === 'Cash'
@@ -496,16 +515,20 @@ export const RiderPanel = ({ onLogout }) => {
     socket.on('job:new', onNewJob);
     socket.on('job:assigned', onAssignedJob);
     socket.on('job:status_update', onJobStatusUpdate);
+    socket.on('order:status_update', onJobStatusUpdate);
     socket.on('ride:chat', onRideChat);
     socket.on('ride:call_alert', onCallAlert);
     socket.on('rider:notification', onRiderNotification);
+    socket.on('notification:new', onRiderNotification);
     return () => {
       socket.off('job:new', onNewJob);
       socket.off('job:assigned', onAssignedJob);
       socket.off('job:status_update', onJobStatusUpdate);
+      socket.off('order:status_update', onJobStatusUpdate);
       socket.off('ride:chat', onRideChat);
       socket.off('ride:call_alert', onCallAlert);
       socket.off('rider:notification', onRiderNotification);
+      socket.off('notification:new', onRiderNotification);
     };
   }, [rider.id, rider.isOnline]);
 
@@ -1463,108 +1486,33 @@ export const RiderPanel = ({ onLogout }) => {
               </button>
 
               <div className="bg-white rounded-3xl border border-gray-200 p-5 space-y-3 shadow-xs">
-                <h2 className="font-black text-base uppercase text-gray-900">{profileModal}</h2>
+                {profileModal !== 'documents' && (
+                  <h2 className="font-black text-base uppercase text-gray-900">{profileModal}</h2>
+                )}
 
-                {profileModal === 'documents' && (() => {
-                  const docsObj = rider.documents && typeof rider.documents === 'object' ? rider.documents : {};
-                  const docLabels = {
-                    drivingLicense: { title: 'Driving License', sub: 'Valid 2W/3W/4W Commercial & Personal DL' },
-                    license: { title: 'Driving License', sub: 'Valid Driving Licence' },
-                    rc: { title: 'Vehicle RC', sub: 'Registration Certificate' },
-                    vehicleRc: { title: 'Vehicle RC', sub: 'Registration Certificate' },
-                    idProof: { title: 'Aadhaar / ID Proof', sub: 'Government Identity Verification' },
-                    aadhaar: { title: 'Aadhaar Card', sub: 'Government Identity Verification' },
-                    pan: { title: 'PAN Card', sub: 'Tax & Payout KYC' },
-                    insurance: { title: 'Vehicle Insurance', sub: 'Active Third-Party / Comprehensive Policy' },
-                    selfie: { title: 'Partner Photo / Selfie', sub: 'Profile Identity Verification' },
-                    photo: { title: 'Partner Photo', sub: 'Profile Identity Verification' }
-                  };
-                  const rawEntries = Object.entries(docsObj).filter(([, val]) => Boolean(val));
-                  const docList = rawEntries.length > 0
-                    ? rawEntries.map(([key, val]) => {
-                        const meta = docLabels[key] || {
-                          title: key.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim(),
-                          sub: 'Submitted Partner Document'
-                        };
-                        const url = typeof val === 'string' ? val : (val?.url || val?.fileUrl || val?.dataUrl || '');
-                        return {
-                          key,
-                          title: meta.title,
-                          sub: meta.sub,
-                          url,
-                          status: rider.status === 'approved' ? 'Verified' : 'Submitted'
-                        };
-                      })
-                    : [
-                        { key: 'dl', title: 'Driving License', sub: 'Valid Driving Licence', url: '', status: 'Verified' },
-                        { key: 'rc', title: 'Vehicle RC', sub: `Registration: ${rider.vehicleNumber || 'On file'}`, url: '', status: 'Verified' },
-                        { key: 'id', title: 'Aadhaar / ID Proof', sub: 'Government Identity Verification', url: '', status: 'Verified' },
-                        { key: 'ins', title: 'Vehicle Insurance', sub: 'Active Vehicle Insurance Policy', url: '', status: 'Verified' }
-                      ];
-
-                  return (
-                    <div className="space-y-3 text-xs">
-                      <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                        <div>
-                          <h3 className="font-black text-sm text-gray-900">Documents &amp; KYC</h3>
-                          <p className="text-[11px] text-gray-500">Compliance &amp; vehicle records for {rider.name}</p>
-                        </div>
-                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-black shrink-0">
-                          ✓ Verified Partner
-                        </span>
-                      </div>
-
-                      <div className="space-y-2">
-                        {docList.map((doc) => (
-                          <div key={doc.key} className="p-3 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                                <ShieldCheck className="w-4 h-4" />
-                              </div>
-                              <div className="min-w-0">
-                                <p className="font-black text-gray-900 truncate">{doc.title}</p>
-                                <p className="text-[10px] text-gray-500 truncate">{doc.sub}</p>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {doc.url && /^https?:|^data:|^\/uploads\//i.test(String(doc.url)) && (
-                                <a
-                                  href={doc.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="px-2 py-0.5 rounded-lg bg-white border border-gray-200 text-gray-700 text-[10px] font-bold hover:border-[#FFD000]"
-                                >
-                                  View
-                                </a>
-                              )}
-                              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-black">
-                                ✓ {doc.status}
-                              </span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      <label className="flex items-center justify-center gap-2 p-3.5 rounded-xl border border-dashed border-gray-300 cursor-pointer font-bold bg-gray-50 hover:border-[#FFD000]">
-                        <Upload className="w-4 h-4" />
-                        <span>Upload / Renew Document</span>
-                        <input
-                          type="file"
-                          className="hidden"
-                          onChange={async (e) => {
-                            const f = e.target.files?.[0];
-                            if (!f) return;
-                            const uploaded = await uploadMediaToS3(f, 'rider-docs');
-                            const docUrl = uploaded?.url || uploaded?.fileUrl || '';
-                            const nextDocs = { ...(rider.documents || {}), [f.name.replace(/\.[^.]+$/, '')]: docUrl || f.name };
-                            setRider((p) => ({ ...p, documents: nextDocs }));
-                            showToast('Document uploaded and submitted for verification!');
-                          }}
-                        />
-                      </label>
-                    </div>
-                  );
-                })()}
+                {profileModal === 'documents' && (
+                  <PartnerDocumentsSection
+                    title="Documents & KYC"
+                    subtitle={`Compliance & vehicle records for ${rider.name}`}
+                    partnerStatus={rider.status || 'approved'}
+                    documents={rider.documents}
+                    fallbackDocs={[
+                      { key: 'dl', title: 'Driving License', sub: 'Valid Driving Licence', url: '', status: 'Verified' },
+                      { key: 'rc', title: 'Vehicle RC', sub: `Registration: ${rider.vehicleNumber || 'On file'}`, url: '', status: 'Verified' },
+                      { key: 'id', title: 'Aadhaar / ID Proof', sub: 'Government Identity Verification', url: '', status: 'Verified' },
+                      { key: 'ins', title: 'Vehicle Insurance', sub: 'Active Vehicle Insurance Policy', url: '', status: 'Verified' }
+                    ]}
+                    uploadFolder="rider-docs"
+                    showToast={showToast}
+                    onSaveDocuments={async (nextDocs) => {
+                      setRider((p) => ({ ...p, documents: nextDocs }));
+                      await apiRequest(`/rider/${rider.id}/profile`, {
+                        method: 'PUT',
+                        body: JSON.stringify({ documents: nextDocs })
+                      });
+                    }}
+                  />
+                )}
 
                 {profileModal === 'vehicle' && (
                   <div className="space-y-4 text-xs">
@@ -1631,15 +1579,15 @@ export const RiderPanel = ({ onLogout }) => {
                         </div>
                         <div>
                           <label className="text-[10px] font-bold text-gray-500 uppercase block mb-1">Vehicle Type</label>
-                          <select
+                          <CustomSelect
                             value={rider.vehicleType || 'bike'}
-                            onChange={(e) => setRider((p) => ({ ...p, vehicleType: e.target.value }))}
-                            className="w-full p-2.5 rounded-xl border text-xs font-bold bg-white"
-                          >
-                            <option value="bike">Bike / Scooter</option>
-                            <option value="auto">Auto Rickshaw</option>
-                            <option value="cab">Cab / Car</option>
-                          </select>
+                            onChange={(val) => setRider((p) => ({ ...p, vehicleType: val }))}
+                            options={[
+                              { value: 'bike', label: 'Bike / Scooter' },
+                              { value: 'auto', label: 'Auto Rickshaw' },
+                              { value: 'cab', label: 'Cab / Car' }
+                            ]}
+                          />
                         </div>
                         <div>
                           <label className="text-[10px] font-bold text-gray-500 uppercase block mb-1">Vehicle Model *</label>
@@ -1976,14 +1924,14 @@ export const RiderPanel = ({ onLogout }) => {
                           </div>
                           <div>
                             <label className="text-[10px] font-bold text-gray-500 uppercase block mb-1">Preferred Payout Mode</label>
-                            <select
+                            <CustomSelect
                               value={bankForm.preferredMethod}
-                              onChange={(e) => setBankForm((p) => ({ ...p, preferredMethod: e.target.value }))}
-                              className="w-full p-2.5 rounded-xl border text-xs font-bold bg-white"
-                            >
-                              <option value="Bank Transfer">Bank Transfer (IMPS / NEFT)</option>
-                              <option value="UPI">UPI Instant Payout</option>
-                            </select>
+                              onChange={(val) => setBankForm((p) => ({ ...p, preferredMethod: val }))}
+                              options={[
+                                { value: 'Bank Transfer', label: 'Bank Transfer (IMPS / NEFT)' },
+                                { value: 'UPI', label: 'UPI Instant Payout' }
+                              ]}
+                            />
                           </div>
                           <button
                             type="submit"
@@ -2077,164 +2025,13 @@ export const RiderPanel = ({ onLogout }) => {
                 )}
 
                 {profileModal === 'support' && (
-                  <div className="space-y-4 text-xs">
-                    {selectedSupportTicket ? (() => {
-                      const t = selectedSupportTicket;
-                      const st = String(t.status || 'open').toLowerCase();
-                      const isResolved = st === 'resolved' || st === 'closed';
-                      const isInProgress = st === 'in_progress' || st === 'in progress';
-                      const adminReply = t.admin_reply || t.adminReply || t.reply || '';
-                      return (
-                        <div className="space-y-3">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedSupportTicket(null)}
-                            className="inline-flex items-center gap-1.5 text-[11px] font-black text-gray-600 hover:text-gray-900 cursor-pointer"
-                          >
-                            <ArrowLeft className="w-3.5 h-3.5" />
-                            <span>Back to Support</span>
-                          </button>
-
-                          <div className="p-3.5 rounded-2xl bg-[#10151F] text-white space-y-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[10px] font-mono text-gray-400">{t.id}</span>
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                                isResolved
-                                  ? 'bg-emerald-500/20 text-emerald-300'
-                                  : isInProgress
-                                    ? 'bg-blue-500/20 text-blue-300'
-                                    : 'bg-amber-400/20 text-amber-300'
-                              }`}>
-                                {t.status || 'open'}
-                              </span>
-                            </div>
-                            <h4 className="font-black text-sm text-white">{t.subject}</h4>
-                            <p className="text-[11px] text-gray-300">
-                              {t.category || 'General'}
-                              {t.created_at ? ` · ${new Date(t.created_at).toLocaleString('en-IN')}` : ''}
-                            </p>
-                          </div>
-
-                          <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-200 space-y-1">
-                            <span className="text-[10px] font-black uppercase text-gray-400 block">Your Message</span>
-                            <p className="text-xs text-gray-800 leading-relaxed whitespace-pre-line">
-                              {t.message || 'No description provided.'}
-                            </p>
-                          </div>
-
-                          <div className={`p-3.5 rounded-2xl border space-y-1 ${
-                            adminReply
-                              ? 'bg-emerald-50 border-emerald-200'
-                              : 'bg-amber-50/70 border-amber-200'
-                          }`}>
-                            <span className={`text-[10px] font-black uppercase block ${
-                              adminReply ? 'text-emerald-800' : 'text-amber-800'
-                            }`}>
-                              Support Team Reply
-                            </span>
-                            <p className={`text-xs leading-relaxed whitespace-pre-line ${
-                              adminReply ? 'text-emerald-950 font-semibold' : 'text-amber-900'
-                            }`}>
-                              {adminReply || (isResolved
-                                ? 'This ticket has been marked as resolved by V RIDE Support.'
-                                : 'Our support team has received your ticket and will respond shortly.')}
-                            </p>
-                          </div>
-                        </div>
-                      );
-                    })() : (
-                      <>
-                        <form onSubmit={handleSubmitRiderTicket} className="space-y-2.5">
-                          <div>
-                            <label className="text-[10px] font-black uppercase text-gray-500 block mb-1.5">Issue Category</label>
-                            <div className="grid grid-cols-2 gap-1.5">
-                              {['Trip / Fare Issue', 'Payout Issue', 'Customer / SOS', 'App Technical Issue'].map((cat) => (
-                                <button
-                                  key={cat}
-                                  type="button"
-                                  onClick={() => setSupportCategory(cat)}
-                                  className={`py-2 px-2.5 rounded-xl border text-[11px] font-black text-left transition cursor-pointer ${
-                                    supportCategory === cat
-                                      ? 'bg-[#FFD000] border-[#FFD000] text-black shadow-xs'
-                                      : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'
-                                  }`}
-                                >
-                                  {cat}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                          <input
-                            type="text"
-                            required
-                            value={supportSubject}
-                            onChange={(e) => setSupportSubject(e.target.value)}
-                            placeholder="Subject *"
-                            className="w-full p-2.5 rounded-xl border border-gray-200 font-semibold bg-white"
-                          />
-                          <textarea
-                            rows={3}
-                            required
-                            value={supportMessage}
-                            onChange={(e) => setSupportMessage(e.target.value)}
-                            placeholder="Describe your issue..."
-                            className="w-full p-2.5 rounded-xl border border-gray-200 font-semibold bg-white"
-                          />
-                          <button
-                            type="submit"
-                            disabled={supportSubmitting}
-                            className="w-full py-3 rounded-xl bg-[#FFD000] hover:bg-yellow-400 text-black font-black cursor-pointer"
-                          >
-                            {supportSubmitting ? 'Submitting...' : 'Submit Ticket'}
-                          </button>
-                        </form>
-
-                        {supportTickets.length > 0 && (
-                          <div className="space-y-2 pt-3 border-t border-gray-100">
-                            <div className="flex items-center justify-between">
-                              <span className="font-black text-gray-800">Your Recent Tickets ({supportTickets.length})</span>
-                              <span className="text-[10px] text-gray-400 font-semibold">Tap to view details</span>
-                            </div>
-                            {supportTickets.slice(0, 8).map((t) => {
-                              const st = String(t.status || 'open').toLowerCase();
-                              const isResolved = st === 'resolved' || st === 'closed';
-                              const isInProgress = st === 'in_progress' || st === 'in progress';
-                              return (
-                                <button
-                                  key={t.id}
-                                  type="button"
-                                  onClick={() => setSelectedSupportTicket(t)}
-                                  className="w-full text-left p-3 rounded-2xl bg-gray-50 hover:bg-gray-100/80 border border-gray-200 flex items-center justify-between gap-2.5 transition cursor-pointer"
-                                >
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex items-center gap-2">
-                                      <span className="font-black text-gray-900 truncate">{t.subject}</span>
-                                      <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase shrink-0 ${
-                                        isResolved
-                                          ? 'bg-emerald-100 text-emerald-700'
-                                          : isInProgress
-                                            ? 'bg-blue-100 text-blue-700'
-                                            : 'bg-amber-100 text-amber-800'
-                                      }`}>
-                                        {t.status || 'open'}
-                                      </span>
-                                    </div>
-                                    <span className="text-[10px] text-gray-500 block mt-0.5">
-                                      {t.category}{t.created_at ? ` · ${new Date(t.created_at).toLocaleDateString('en-IN')}` : ''}
-                                    </span>
-                                    {t.message && (
-                                      <p className="text-[11px] text-gray-600 truncate mt-1">{t.message}</p>
-                                    )}
-                                  </div>
-                                  <ChevronRight className="w-4 h-4 text-gray-400 shrink-0" />
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
+                  <LiveAiSupportChat
+                    role="rider"
+                    userId={rider?.id}
+                    userName={rider?.name || 'Rider Partner'}
+                    onBack={() => setProfileModal(null)}
+                    showToast={showToast}
+                  />
                 )}
 
                 {['earnings', 'demand'].includes(profileModal) && (
@@ -2355,6 +2152,11 @@ export const RiderPanel = ({ onLogout }) => {
                     Pay Now
                   </button>
                 </div>
+              )}
+
+              {/* Admin Announcements / Rider Banner Section */}
+              {partnerBanners.length > 0 && (
+                <PartnerBannerCarousel banners={partnerBanners} />
               )}
 
               {/* Boundary Restriction Notice if Rider is outside Admin's active area */}
@@ -2598,20 +2400,23 @@ export const RiderPanel = ({ onLogout }) => {
 
               {/* Transaction History */}
               <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h3 className="font-black text-xs text-gray-900">Transaction History</h3>
-                  <select
+                  <CustomSelect
+                    size="sm"
+                    align="right"
+                    className="w-40"
                     value={txFilter}
-                    onChange={(e) => setTxFilter(e.target.value)}
-                    className="text-[11px] font-bold border border-gray-200 rounded-lg px-2 py-1 bg-gray-50"
-                  >
-                    <option value="All">All Categories</option>
-                    <option value="Trip Earnings">Trip Earnings</option>
-                    <option value="Food Delivery Earnings">Food Delivery</option>
-                    <option value="Cash Ride Commission Due">Cash Commission Due</option>
-                    <option value="Platform Settlement">Platform Settlement</option>
-                    <option value="Withdrawals">Withdrawals</option>
-                  </select>
+                    onChange={(val) => setTxFilter(val)}
+                    options={[
+                      { value: 'All', label: 'All Categories' },
+                      { value: 'Trip Earnings', label: 'Trip Earnings' },
+                      { value: 'Food Delivery Earnings', label: 'Food Delivery' },
+                      { value: 'Cash Ride Commission Due', label: 'Cash Commission Due' },
+                      { value: 'Platform Settlement', label: 'Platform Settlement' },
+                      { value: 'Withdrawals', label: 'Withdrawals' }
+                    ]}
+                  />
                 </div>
 
                 <div className="divide-y divide-gray-100">

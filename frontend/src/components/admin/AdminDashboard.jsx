@@ -3,11 +3,13 @@ import {
   LayoutDashboard, Radio, Users, Utensils, Bike, ShoppingBag, Package, Car,
   Wallet, FileBarChart, MessageSquare, ShieldCheck, Settings, History,
   Search, Bell, Menu, X, Plus, Edit3, Trash2, MapPin, Clock, Eye,
-  CheckCircle2, Download, Phone, RefreshCw, LogOut, Globe, DollarSign
+  CheckCircle2, Download, Phone, RefreshCw, LogOut, Globe, DollarSign,
+  ArrowLeft, ChevronRight, Send
 } from 'lucide-react';
 import MapComponent from '../common/MapComponent';
 import AdminApprovalsModule from './AdminApprovalsModule';
 import AdminBoundariesModule from './AdminBoundariesModule';
+import CustomSelect from '../common/CustomSelect';
 import { FALLBACK_INDIA_CATALOG } from '../../utils/boundaryHelper';
 
 const formatIndianPhone = (raw) => {
@@ -183,7 +185,8 @@ export const AdminDashboard = ({ onLogout }) => {
 
   // CMS, Pricing Rules & Push Broadcast States
   const [banners, setBanners] = useState([]);
-  const [newBanner, setNewBanner] = useState({ title: '', subtitle: '', button_text: 'Order Now', code: '', service: 'food' });
+  const [newBanner, setNewBanner] = useState({ title: '', subtitle: '', button_text: 'Order Now', code: '', service: 'food', image: '' });
+  const [bannerUploading, setBannerUploading] = useState(false);
   const [editingBannerId, setEditingBannerId] = useState(null);
   const [coupons, setCoupons] = useState([]);
   const [newCoupon, setNewCoupon] = useState({ code: '', title: '', discount_type: 'percent', discount_value: 20, min_order: 199, max_discount: 100 });
@@ -191,7 +194,12 @@ export const AdminDashboard = ({ onLogout }) => {
   const [pricingRules, setPricingRules] = useState([]);
   const [newPricingRule, setNewPricingRule] = useState({ service: 'bike', name: '', base_fare: 25, per_km_rate: 10, min_fare: 30, surge_multiplier: 1.0, commission_percent: 15 });
   const [editingRuleId, setEditingRuleId] = useState(null);
-  const [broadcastForm, setBroadcastForm] = useState({ title: '', message: '', targetRole: 'all' });
+  const [broadcastForm, setBroadcastForm] = useState({
+    title: '',
+    message: '',
+    targetRole: 'all',
+    channels: ['in_app', 'push', 'whatsapp', 'sms', 'email']
+  });
 
   // Generic Add/Edit Modal
   const [modal, setModal] = useState({ open: false, type: '', data: {} });
@@ -199,6 +207,15 @@ export const AdminDashboard = ({ onLogout }) => {
   const [actionInput, setActionInput] = useState('');
   const [actionError, setActionError] = useState('');
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [foodCategories, setFoodCategories] = useState([]);
+  const [newFoodCategory, setNewFoodCategory] = useState('');
+  const [editingFoodCatId, setEditingFoodCatId] = useState(null);
+  const [editingFoodCatName, setEditingFoodCatName] = useState('');
+  const [categoryRequests, setCategoryRequests] = useState([]);
+  const [vendorPromos, setVendorPromos] = useState({ offers: [], coupons: [] });
+  const [selectedSupportTicketId, setSelectedSupportTicketId] = useState(null);
+  const [supportReplyDraft, setSupportReplyDraft] = useState('');
+  const [resolvingTicket, setResolvingTicket] = useState(false);
 
   const [onboardingApps, setOnboardingApps] = useState([]);
 
@@ -332,7 +349,10 @@ export const AdminDashboard = ({ onLogout }) => {
       bannersRes,
       couponsRes,
       pricingRes,
-      autoSurgeRes
+      autoSurgeRes,
+      foodCatsRes,
+      catReqsRes,
+      vendorPromosRes
     ] = await Promise.all([
       apiRequest('/admin/stats'),
       apiRequest('/support/tickets'),
@@ -348,7 +368,10 @@ export const AdminDashboard = ({ onLogout }) => {
       apiRequest('/admin/banners'),
       apiRequest('/admin/coupons'),
       apiRequest('/admin/pricing-rules'),
-      apiRequest('/admin/auto-surge-status')
+      apiRequest('/admin/auto-surge-status'),
+      apiRequest('/admin/food-categories'),
+      apiRequest('/admin/category-requests'),
+      apiRequest('/admin/vendor-promos')
     ]);
     if (statsRes?.success && statsRes.stats) setAdminStats(statsRes.stats);
     if (ticketsRes?.success && Array.isArray(ticketsRes.data)) setTickets(ticketsRes.data.map(normalizeTicket));
@@ -360,6 +383,9 @@ export const AdminDashboard = ({ onLogout }) => {
     if (couponsRes?.success && Array.isArray(couponsRes.data)) setCoupons(couponsRes.data);
     if (pricingRes?.success && Array.isArray(pricingRes.data)) setPricingRules(pricingRes.data);
     if (autoSurgeRes?.success && autoSurgeRes.data) setAutoSurgeStatus(autoSurgeRes.data);
+    if (foodCatsRes?.success && Array.isArray(foodCatsRes.data)) setFoodCategories(foodCatsRes.data);
+    if (catReqsRes?.success && Array.isArray(catReqsRes.data)) setCategoryRequests(catReqsRes.data);
+    if (vendorPromosRes?.success && vendorPromosRes.data) setVendorPromos(vendorPromosRes.data);
     if (ordersRes?.success && ordersRes.data) {
       if (Array.isArray(ordersRes.data.rides)) setRides(ordersRes.data.rides.map(normalizeRide));
       if (Array.isArray(ordersRes.data.foodOrders)) {
@@ -1138,16 +1164,17 @@ export const AdminDashboard = ({ onLogout }) => {
               />
             </div>
 
-            <select
+            <CustomSelect
+              size="sm"
+              align="right"
+              className="w-36"
               value={cityFilter}
-              onChange={(e) => setCityFilter(e.target.value)}
-              className="px-2.5 py-1.5 rounded-xl border border-gray-200 bg-white text-xs font-bold"
-            >
-              <option>All Cities</option>
-              {allOperatingCities.map((city) => (
-                <option key={city} value={city}>{city}</option>
-              ))}
-            </select>
+              onChange={(val) => setCityFilter(val)}
+              options={[
+                { value: 'All Cities', label: 'All Cities' },
+                ...allOperatingCities.map((city) => ({ value: city, label: city }))
+              ]}
+            />
 
             <button
               type="button"
@@ -2148,6 +2175,194 @@ export const AdminDashboard = ({ onLogout }) => {
                     </div>
                   </div>
                 )}
+
+                {/* Default Food Categories & Vendor Custom Category Requests */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs">
+                    <div>
+                      <h3 className="font-black text-sm text-gray-900">Default Food Categories ({foodCategories.length})</h3>
+                      <p className="text-[11px] text-gray-500">Vendors choose from these active categories when adding menu items</p>
+                    </div>
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const clean = newFoodCategory.trim();
+                        if (!clean) return;
+                        const res = await strictApiRequest('/admin/food-categories', {
+                          method: 'POST',
+                          body: JSON.stringify({ name: clean, sortOrder: foodCategories.length, active: true })
+                        });
+                        if (!res?.success) return showToast(res?.message || 'Failed to add category');
+                        if (res.data) setFoodCategories((p) => [...p, res.data]);
+                        setNewFoodCategory('');
+                        showToast(`Added category "${clean}"`);
+                      }}
+                      className="flex gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={newFoodCategory}
+                        onChange={(e) => setNewFoodCategory(e.target.value)}
+                        placeholder="Add new default category..."
+                        className="flex-1 px-3 py-2 rounded-xl border border-gray-200 font-semibold"
+                      />
+                      <button type="submit" className="px-4 py-2 rounded-xl bg-[#FFD000] text-black font-black cursor-pointer shrink-0">
+                        + Add
+                      </button>
+                    </form>
+                    <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                      {foodCategories.map((c) => (
+                        <div key={c.id} className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2">
+                          {editingFoodCatId === c.id ? (
+                            <div className="flex items-center gap-2 flex-1">
+                              <input
+                                type="text"
+                                value={editingFoodCatName}
+                                onChange={(e) => setEditingFoodCatName(e.target.value)}
+                                className="flex-1 px-2.5 py-1 rounded-lg border border-[#FFD000] bg-white font-bold"
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const clean = editingFoodCatName.trim();
+                                  if (!clean) return;
+                                  const res = await strictApiRequest(`/admin/food-categories/${c.id}`, {
+                                    method: 'PUT',
+                                    body: JSON.stringify({ name: clean })
+                                  });
+                                  if (!res?.success) return showToast(res?.message || 'Failed to update category');
+                                  setFoodCategories((p) => p.map((x) => (x.id === c.id ? { ...x, name: clean } : x)));
+                                  setEditingFoodCatId(null);
+                                  showToast('Category updated');
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-[#10151F] text-[#FFD000] font-black text-[10px] cursor-pointer"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingFoodCatId(null)}
+                                className="px-2 py-1 rounded-lg bg-gray-200 text-gray-700 font-bold text-[10px] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <span className="font-bold text-gray-900">{c.name}</span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const nextActive = c.active === false;
+                                    const res = await strictApiRequest(`/admin/food-categories/${c.id}`, {
+                                      method: 'PUT',
+                                      body: JSON.stringify({ active: nextActive })
+                                    });
+                                    if (!res?.success) return showToast(res?.message || 'Failed to update status');
+                                    setFoodCategories((p) => p.map((x) => (x.id === c.id ? { ...x, active: nextActive } : x)));
+                                  }}
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-black cursor-pointer ${c.active !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-600'}`}
+                                >
+                                  {c.active !== false ? 'Active' : 'Disabled'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingFoodCatId(c.id);
+                                    setEditingFoodCatName(c.name);
+                                  }}
+                                  className="p-1 text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
+                                  title="Edit category"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!window.confirm(`Delete category "${c.name}"?`)) return;
+                                    const res = await strictApiRequest(`/admin/food-categories/${c.id}`, { method: 'DELETE' });
+                                    if (!res?.success) return showToast(res?.message || 'Failed to delete category');
+                                    setFoodCategories((p) => p.filter((x) => x.id !== c.id));
+                                    showToast(`Deleted "${c.name}"`);
+                                  }}
+                                  className="p-1 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
+                                  title="Delete category"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs">
+                    <div>
+                      <h3 className="font-black text-sm text-gray-900">Vendor Category Requests ({categoryRequests.filter((r) => r.status === 'pending').length} Pending)</h3>
+                      <p className="text-[11px] text-gray-500">Approve to add the requested category to global food categories</p>
+                    </div>
+                    <div className="space-y-2 max-h-72 overflow-y-auto">
+                      {categoryRequests.length === 0 ? (
+                        <p className="text-xs text-gray-500 py-6 text-center">No vendor category requests yet.</p>
+                      ) : (
+                        categoryRequests.map((reqItem) => {
+                          const st = String(reqItem.status || 'pending').toLowerCase();
+                          return (
+                            <div key={reqItem.id} className="p-3 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="font-black text-gray-900 truncate">{reqItem.category_name}</p>
+                                <p className="text-[11px] text-gray-500 truncate">Requested by {reqItem.restaurant_name || reqItem.restaurant_id}</p>
+                              </div>
+                              {st === 'pending' ? (
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = await strictApiRequest(`/admin/category-requests/${reqItem.id}`, {
+                                        method: 'PUT',
+                                        body: JSON.stringify({ status: 'approved' })
+                                      });
+                                      if (!res?.success) return showToast(res?.message || 'Failed to approve');
+                                      setCategoryRequests((p) => p.map((x) => (x.id === reqItem.id ? { ...x, status: 'approved' } : x)));
+                                      const catsRefresh = await apiRequest('/admin/food-categories');
+                                      if (catsRefresh?.success && Array.isArray(catsRefresh.data)) setFoodCategories(catsRefresh.data);
+                                      showToast(`Approved & added "${reqItem.category_name}"`);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-black text-[10px] cursor-pointer"
+                                  >
+                                    Approve &amp; Add
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = await strictApiRequest(`/admin/category-requests/${reqItem.id}`, {
+                                        method: 'PUT',
+                                        body: JSON.stringify({ status: 'rejected' })
+                                      });
+                                      if (!res?.success) return showToast(res?.message || 'Failed to reject');
+                                      setCategoryRequests((p) => p.map((x) => (x.id === reqItem.id ? { ...x, status: 'rejected' } : x)));
+                                      showToast(`Rejected "${reqItem.category_name}"`);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-red-50 text-red-600 font-black text-[10px] cursor-pointer"
+                                  >
+                                    Reject
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase shrink-0 ${st === 'approved' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
+                                  {st}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
             );
           })()}
@@ -2766,8 +2981,197 @@ export const AdminDashboard = ({ onLogout }) => {
                     </div>
                   </div>
                 )}
-              </div>
-            );
+
+                {/* Default Food Categories & Vendor Custom Category Requests */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs">
+                    <div>
+                      <h3 className="font-black text-sm text-gray-900">Default Food Categories ({foodCategories.length})</h3>
+                      <p className="text-[11px] text-gray-500">Vendors choose from these active categories when adding menu items</p>
+                    </div>
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const clean = newFoodCategory.trim();
+                        if (!clean) return;
+                        const res = await strictApiRequest('/admin/food-categories', {
+                          method: 'POST',
+                          body: JSON.stringify({ name: clean, sortOrder: foodCategories.length, active: true })
+                        });
+                        if (!res?.success) return showToast(res?.message || 'Failed to add category');
+                        if (res.data) setFoodCategories((p) => [...p, res.data]);
+                        setNewFoodCategory('');
+                        showToast(`Added category "${clean}"`);
+                      }}
+                      className="flex gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={newFoodCategory}
+                        onChange={(e) => setNewFoodCategory(e.target.value)}
+                        placeholder="Add new default category..."
+                        className="flex-1 px-3 py-2 rounded-xl border border-gray-200 font-semibold"
+                      />
+                      <button type="submit" className="px-4 py-2 rounded-xl bg-[#FFD000] text-black font-black cursor-pointer shrink-0">
+                        + Add
+                      </button>
+                    </form>
+                    <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                      {foodCategories.map((c) => (
+                        <div key={c.id} className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2">
+                          {editingFoodCatId === c.id ? (
+                            <div className="flex items-center gap-2 flex-1">
+                              <input
+                                type="text"
+                                value={editingFoodCatName}
+                                onChange={(e) => setEditingFoodCatName(e.target.value)}
+                                className="flex-1 px-2.5 py-1 rounded-lg border border-[#FFD000] bg-white font-bold"
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const clean = editingFoodCatName.trim();
+                                  if (!clean) return;
+                                  const res = await strictApiRequest(`/admin/food-categories/${c.id}`, {
+                                    method: 'PUT',
+                                    body: JSON.stringify({ name: clean })
+                                  });
+                                  if (!res?.success) return showToast(res?.message || 'Failed to update category');
+                                  setFoodCategories((p) => p.map((x) => (x.id === c.id ? { ...x, name: clean } : x)));
+                                  setEditingFoodCatId(null);
+                                  showToast('Category updated');
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-[#10151F] text-[#FFD000] font-black text-[10px] cursor-pointer"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingFoodCatId(null)}
+                                className="px-2 py-1 rounded-lg bg-gray-200 text-gray-700 font-bold text-[10px] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <span className="font-bold text-gray-900">{c.name}</span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const nextActive = c.active === false;
+                                    const res = await strictApiRequest(`/admin/food-categories/${c.id}`, {
+                                      method: 'PUT',
+                                      body: JSON.stringify({ active: nextActive })
+                                    });
+                                    if (!res?.success) return showToast(res?.message || 'Failed to update status');
+                                    setFoodCategories((p) => p.map((x) => (x.id === c.id ? { ...x, active: nextActive } : x)));
+                                  }}
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-black cursor-pointer ${c.active !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-600'}`}
+                                >
+                                  {c.active !== false ? 'Active' : 'Disabled'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingFoodCatId(c.id);
+                                    setEditingFoodCatName(c.name);
+                                  }}
+                                  className="p-1 text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
+                                  title="Edit category"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!window.confirm(`Delete category "${c.name}"?`)) return;
+                                    const res = await strictApiRequest(`/admin/food-categories/${c.id}`, { method: 'DELETE' });
+                                    if (!res?.success) return showToast(res?.message || 'Failed to delete category');
+                                    setFoodCategories((p) => p.filter((x) => x.id !== c.id));
+                                    showToast(`Deleted "${c.name}"`);
+                                  }}
+                                  className="p-1 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
+                                  title="Delete category"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs">
+                    <div>
+                      <h3 className="font-black text-sm text-gray-900">Vendor Category Requests ({categoryRequests.filter((r) => r.status === 'pending').length} Pending)</h3>
+                      <p className="text-[11px] text-gray-500">Approve to add the requested category to global food categories</p>
+                    </div>
+                    <div className="space-y-2 max-h-72 overflow-y-auto">
+                      {categoryRequests.length === 0 ? (
+                        <p className="text-xs text-gray-500 py-6 text-center">No vendor category requests yet.</p>
+                      ) : (
+                        categoryRequests.map((reqItem) => {
+                          const st = String(reqItem.status || 'pending').toLowerCase();
+                          return (
+                            <div key={reqItem.id} className="p-3 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="font-black text-gray-900 truncate">{reqItem.category_name}</p>
+                                <p className="text-[11px] text-gray-500 truncate">Requested by {reqItem.restaurant_name || reqItem.restaurant_id}</p>
+                              </div>
+                              {st === 'pending' ? (
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = await strictApiRequest(`/admin/category-requests/${reqItem.id}`, {
+                                        method: 'PUT',
+                                        body: JSON.stringify({ status: 'approved' })
+                                      });
+                                      if (!res?.success) return showToast(res?.message || 'Failed to approve');
+                                      setCategoryRequests((p) => p.map((x) => (x.id === reqItem.id ? { ...x, status: 'approved' } : x)));
+                                      const catsRefresh = await apiRequest('/admin/food-categories');
+                                      if (catsRefresh?.success && Array.isArray(catsRefresh.data)) setFoodCategories(catsRefresh.data);
+                                      showToast(`Approved & added "${reqItem.category_name}"`);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-black text-[10px] cursor-pointer"
+                                  >
+                                    Approve &amp; Add
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = await strictApiRequest(`/admin/category-requests/${reqItem.id}`, {
+                                        method: 'PUT',
+                                        body: JSON.stringify({ status: 'rejected' })
+                                      });
+                                      if (!res?.success) return showToast(res?.message || 'Failed to reject');
+                                      setCategoryRequests((p) => p.map((x) => (x.id === reqItem.id ? { ...x, status: 'rejected' } : x)));
+                                      showToast(`Rejected "${reqItem.category_name}"`);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-red-50 text-red-600 font-black text-[10px] cursor-pointer"
+                                  >
+                                    Reject
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase shrink-0 ${st === 'approved' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
+                                  {st}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+
+              </div>    );
           })()}
 
           {/* 5B. ALL ORDERS & BOOKINGS HISTORY */}
@@ -3377,8 +3781,197 @@ export const AdminDashboard = ({ onLogout }) => {
                     </div>
                   </div>
                 )}
-              </div>
-            );
+
+                {/* Default Food Categories & Vendor Custom Category Requests */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs">
+                    <div>
+                      <h3 className="font-black text-sm text-gray-900">Default Food Categories ({foodCategories.length})</h3>
+                      <p className="text-[11px] text-gray-500">Vendors choose from these active categories when adding menu items</p>
+                    </div>
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const clean = newFoodCategory.trim();
+                        if (!clean) return;
+                        const res = await strictApiRequest('/admin/food-categories', {
+                          method: 'POST',
+                          body: JSON.stringify({ name: clean, sortOrder: foodCategories.length, active: true })
+                        });
+                        if (!res?.success) return showToast(res?.message || 'Failed to add category');
+                        if (res.data) setFoodCategories((p) => [...p, res.data]);
+                        setNewFoodCategory('');
+                        showToast(`Added category "${clean}"`);
+                      }}
+                      className="flex gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={newFoodCategory}
+                        onChange={(e) => setNewFoodCategory(e.target.value)}
+                        placeholder="Add new default category..."
+                        className="flex-1 px-3 py-2 rounded-xl border border-gray-200 font-semibold"
+                      />
+                      <button type="submit" className="px-4 py-2 rounded-xl bg-[#FFD000] text-black font-black cursor-pointer shrink-0">
+                        + Add
+                      </button>
+                    </form>
+                    <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                      {foodCategories.map((c) => (
+                        <div key={c.id} className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2">
+                          {editingFoodCatId === c.id ? (
+                            <div className="flex items-center gap-2 flex-1">
+                              <input
+                                type="text"
+                                value={editingFoodCatName}
+                                onChange={(e) => setEditingFoodCatName(e.target.value)}
+                                className="flex-1 px-2.5 py-1 rounded-lg border border-[#FFD000] bg-white font-bold"
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const clean = editingFoodCatName.trim();
+                                  if (!clean) return;
+                                  const res = await strictApiRequest(`/admin/food-categories/${c.id}`, {
+                                    method: 'PUT',
+                                    body: JSON.stringify({ name: clean })
+                                  });
+                                  if (!res?.success) return showToast(res?.message || 'Failed to update category');
+                                  setFoodCategories((p) => p.map((x) => (x.id === c.id ? { ...x, name: clean } : x)));
+                                  setEditingFoodCatId(null);
+                                  showToast('Category updated');
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-[#10151F] text-[#FFD000] font-black text-[10px] cursor-pointer"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingFoodCatId(null)}
+                                className="px-2 py-1 rounded-lg bg-gray-200 text-gray-700 font-bold text-[10px] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <span className="font-bold text-gray-900">{c.name}</span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const nextActive = c.active === false;
+                                    const res = await strictApiRequest(`/admin/food-categories/${c.id}`, {
+                                      method: 'PUT',
+                                      body: JSON.stringify({ active: nextActive })
+                                    });
+                                    if (!res?.success) return showToast(res?.message || 'Failed to update status');
+                                    setFoodCategories((p) => p.map((x) => (x.id === c.id ? { ...x, active: nextActive } : x)));
+                                  }}
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-black cursor-pointer ${c.active !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-600'}`}
+                                >
+                                  {c.active !== false ? 'Active' : 'Disabled'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingFoodCatId(c.id);
+                                    setEditingFoodCatName(c.name);
+                                  }}
+                                  className="p-1 text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
+                                  title="Edit category"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!window.confirm(`Delete category "${c.name}"?`)) return;
+                                    const res = await strictApiRequest(`/admin/food-categories/${c.id}`, { method: 'DELETE' });
+                                    if (!res?.success) return showToast(res?.message || 'Failed to delete category');
+                                    setFoodCategories((p) => p.filter((x) => x.id !== c.id));
+                                    showToast(`Deleted "${c.name}"`);
+                                  }}
+                                  className="p-1 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
+                                  title="Delete category"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs">
+                    <div>
+                      <h3 className="font-black text-sm text-gray-900">Vendor Category Requests ({categoryRequests.filter((r) => r.status === 'pending').length} Pending)</h3>
+                      <p className="text-[11px] text-gray-500">Approve to add the requested category to global food categories</p>
+                    </div>
+                    <div className="space-y-2 max-h-72 overflow-y-auto">
+                      {categoryRequests.length === 0 ? (
+                        <p className="text-xs text-gray-500 py-6 text-center">No vendor category requests yet.</p>
+                      ) : (
+                        categoryRequests.map((reqItem) => {
+                          const st = String(reqItem.status || 'pending').toLowerCase();
+                          return (
+                            <div key={reqItem.id} className="p-3 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="font-black text-gray-900 truncate">{reqItem.category_name}</p>
+                                <p className="text-[11px] text-gray-500 truncate">Requested by {reqItem.restaurant_name || reqItem.restaurant_id}</p>
+                              </div>
+                              {st === 'pending' ? (
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = await strictApiRequest(`/admin/category-requests/${reqItem.id}`, {
+                                        method: 'PUT',
+                                        body: JSON.stringify({ status: 'approved' })
+                                      });
+                                      if (!res?.success) return showToast(res?.message || 'Failed to approve');
+                                      setCategoryRequests((p) => p.map((x) => (x.id === reqItem.id ? { ...x, status: 'approved' } : x)));
+                                      const catsRefresh = await apiRequest('/admin/food-categories');
+                                      if (catsRefresh?.success && Array.isArray(catsRefresh.data)) setFoodCategories(catsRefresh.data);
+                                      showToast(`Approved & added "${reqItem.category_name}"`);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-black text-[10px] cursor-pointer"
+                                  >
+                                    Approve &amp; Add
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = await strictApiRequest(`/admin/category-requests/${reqItem.id}`, {
+                                        method: 'PUT',
+                                        body: JSON.stringify({ status: 'rejected' })
+                                      });
+                                      if (!res?.success) return showToast(res?.message || 'Failed to reject');
+                                      setCategoryRequests((p) => p.map((x) => (x.id === reqItem.id ? { ...x, status: 'rejected' } : x)));
+                                      showToast(`Rejected "${reqItem.category_name}"`);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-red-50 text-red-600 font-black text-[10px] cursor-pointer"
+                                  >
+                                    Reject
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase shrink-0 ${st === 'approved' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
+                                  {st}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+
+              </div>    );
           })()}
 
           {/* 8. PASSENGER RIDES */}
@@ -3604,8 +4197,197 @@ export const AdminDashboard = ({ onLogout }) => {
                     </div>
                   </div>
                 )}
-              </div>
-            );
+
+                {/* Default Food Categories & Vendor Custom Category Requests */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs">
+                    <div>
+                      <h3 className="font-black text-sm text-gray-900">Default Food Categories ({foodCategories.length})</h3>
+                      <p className="text-[11px] text-gray-500">Vendors choose from these active categories when adding menu items</p>
+                    </div>
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const clean = newFoodCategory.trim();
+                        if (!clean) return;
+                        const res = await strictApiRequest('/admin/food-categories', {
+                          method: 'POST',
+                          body: JSON.stringify({ name: clean, sortOrder: foodCategories.length, active: true })
+                        });
+                        if (!res?.success) return showToast(res?.message || 'Failed to add category');
+                        if (res.data) setFoodCategories((p) => [...p, res.data]);
+                        setNewFoodCategory('');
+                        showToast(`Added category "${clean}"`);
+                      }}
+                      className="flex gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={newFoodCategory}
+                        onChange={(e) => setNewFoodCategory(e.target.value)}
+                        placeholder="Add new default category..."
+                        className="flex-1 px-3 py-2 rounded-xl border border-gray-200 font-semibold"
+                      />
+                      <button type="submit" className="px-4 py-2 rounded-xl bg-[#FFD000] text-black font-black cursor-pointer shrink-0">
+                        + Add
+                      </button>
+                    </form>
+                    <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                      {foodCategories.map((c) => (
+                        <div key={c.id} className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2">
+                          {editingFoodCatId === c.id ? (
+                            <div className="flex items-center gap-2 flex-1">
+                              <input
+                                type="text"
+                                value={editingFoodCatName}
+                                onChange={(e) => setEditingFoodCatName(e.target.value)}
+                                className="flex-1 px-2.5 py-1 rounded-lg border border-[#FFD000] bg-white font-bold"
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const clean = editingFoodCatName.trim();
+                                  if (!clean) return;
+                                  const res = await strictApiRequest(`/admin/food-categories/${c.id}`, {
+                                    method: 'PUT',
+                                    body: JSON.stringify({ name: clean })
+                                  });
+                                  if (!res?.success) return showToast(res?.message || 'Failed to update category');
+                                  setFoodCategories((p) => p.map((x) => (x.id === c.id ? { ...x, name: clean } : x)));
+                                  setEditingFoodCatId(null);
+                                  showToast('Category updated');
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-[#10151F] text-[#FFD000] font-black text-[10px] cursor-pointer"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingFoodCatId(null)}
+                                className="px-2 py-1 rounded-lg bg-gray-200 text-gray-700 font-bold text-[10px] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <span className="font-bold text-gray-900">{c.name}</span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const nextActive = c.active === false;
+                                    const res = await strictApiRequest(`/admin/food-categories/${c.id}`, {
+                                      method: 'PUT',
+                                      body: JSON.stringify({ active: nextActive })
+                                    });
+                                    if (!res?.success) return showToast(res?.message || 'Failed to update status');
+                                    setFoodCategories((p) => p.map((x) => (x.id === c.id ? { ...x, active: nextActive } : x)));
+                                  }}
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-black cursor-pointer ${c.active !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-600'}`}
+                                >
+                                  {c.active !== false ? 'Active' : 'Disabled'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingFoodCatId(c.id);
+                                    setEditingFoodCatName(c.name);
+                                  }}
+                                  className="p-1 text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
+                                  title="Edit category"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!window.confirm(`Delete category "${c.name}"?`)) return;
+                                    const res = await strictApiRequest(`/admin/food-categories/${c.id}`, { method: 'DELETE' });
+                                    if (!res?.success) return showToast(res?.message || 'Failed to delete category');
+                                    setFoodCategories((p) => p.filter((x) => x.id !== c.id));
+                                    showToast(`Deleted "${c.name}"`);
+                                  }}
+                                  className="p-1 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
+                                  title="Delete category"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs">
+                    <div>
+                      <h3 className="font-black text-sm text-gray-900">Vendor Category Requests ({categoryRequests.filter((r) => r.status === 'pending').length} Pending)</h3>
+                      <p className="text-[11px] text-gray-500">Approve to add the requested category to global food categories</p>
+                    </div>
+                    <div className="space-y-2 max-h-72 overflow-y-auto">
+                      {categoryRequests.length === 0 ? (
+                        <p className="text-xs text-gray-500 py-6 text-center">No vendor category requests yet.</p>
+                      ) : (
+                        categoryRequests.map((reqItem) => {
+                          const st = String(reqItem.status || 'pending').toLowerCase();
+                          return (
+                            <div key={reqItem.id} className="p-3 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="font-black text-gray-900 truncate">{reqItem.category_name}</p>
+                                <p className="text-[11px] text-gray-500 truncate">Requested by {reqItem.restaurant_name || reqItem.restaurant_id}</p>
+                              </div>
+                              {st === 'pending' ? (
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = await strictApiRequest(`/admin/category-requests/${reqItem.id}`, {
+                                        method: 'PUT',
+                                        body: JSON.stringify({ status: 'approved' })
+                                      });
+                                      if (!res?.success) return showToast(res?.message || 'Failed to approve');
+                                      setCategoryRequests((p) => p.map((x) => (x.id === reqItem.id ? { ...x, status: 'approved' } : x)));
+                                      const catsRefresh = await apiRequest('/admin/food-categories');
+                                      if (catsRefresh?.success && Array.isArray(catsRefresh.data)) setFoodCategories(catsRefresh.data);
+                                      showToast(`Approved & added "${reqItem.category_name}"`);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-black text-[10px] cursor-pointer"
+                                  >
+                                    Approve &amp; Add
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = await strictApiRequest(`/admin/category-requests/${reqItem.id}`, {
+                                        method: 'PUT',
+                                        body: JSON.stringify({ status: 'rejected' })
+                                      });
+                                      if (!res?.success) return showToast(res?.message || 'Failed to reject');
+                                      setCategoryRequests((p) => p.map((x) => (x.id === reqItem.id ? { ...x, status: 'rejected' } : x)));
+                                      showToast(`Rejected "${reqItem.category_name}"`);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-red-50 text-red-600 font-black text-[10px] cursor-pointer"
+                                  >
+                                    Reject
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase shrink-0 ${st === 'approved' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
+                                  {st}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+
+              </div>    );
           })()}
 
           {/* 9. FINANCE */}
@@ -5283,66 +6065,415 @@ export const AdminDashboard = ({ onLogout }) => {
                     </div>
                   </div>
                 )}
-              </div>
-            );
+
+                {/* Default Food Categories & Vendor Custom Category Requests */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs">
+                    <div>
+                      <h3 className="font-black text-sm text-gray-900">Default Food Categories ({foodCategories.length})</h3>
+                      <p className="text-[11px] text-gray-500">Vendors choose from these active categories when adding menu items</p>
+                    </div>
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const clean = newFoodCategory.trim();
+                        if (!clean) return;
+                        const res = await strictApiRequest('/admin/food-categories', {
+                          method: 'POST',
+                          body: JSON.stringify({ name: clean, sortOrder: foodCategories.length, active: true })
+                        });
+                        if (!res?.success) return showToast(res?.message || 'Failed to add category');
+                        if (res.data) setFoodCategories((p) => [...p, res.data]);
+                        setNewFoodCategory('');
+                        showToast(`Added category "${clean}"`);
+                      }}
+                      className="flex gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={newFoodCategory}
+                        onChange={(e) => setNewFoodCategory(e.target.value)}
+                        placeholder="Add new default category..."
+                        className="flex-1 px-3 py-2 rounded-xl border border-gray-200 font-semibold"
+                      />
+                      <button type="submit" className="px-4 py-2 rounded-xl bg-[#FFD000] text-black font-black cursor-pointer shrink-0">
+                        + Add
+                      </button>
+                    </form>
+                    <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                      {foodCategories.map((c) => (
+                        <div key={c.id} className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2">
+                          {editingFoodCatId === c.id ? (
+                            <div className="flex items-center gap-2 flex-1">
+                              <input
+                                type="text"
+                                value={editingFoodCatName}
+                                onChange={(e) => setEditingFoodCatName(e.target.value)}
+                                className="flex-1 px-2.5 py-1 rounded-lg border border-[#FFD000] bg-white font-bold"
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const clean = editingFoodCatName.trim();
+                                  if (!clean) return;
+                                  const res = await strictApiRequest(`/admin/food-categories/${c.id}`, {
+                                    method: 'PUT',
+                                    body: JSON.stringify({ name: clean })
+                                  });
+                                  if (!res?.success) return showToast(res?.message || 'Failed to update category');
+                                  setFoodCategories((p) => p.map((x) => (x.id === c.id ? { ...x, name: clean } : x)));
+                                  setEditingFoodCatId(null);
+                                  showToast('Category updated');
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-[#10151F] text-[#FFD000] font-black text-[10px] cursor-pointer"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingFoodCatId(null)}
+                                className="px-2 py-1 rounded-lg bg-gray-200 text-gray-700 font-bold text-[10px] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <span className="font-bold text-gray-900">{c.name}</span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const nextActive = c.active === false;
+                                    const res = await strictApiRequest(`/admin/food-categories/${c.id}`, {
+                                      method: 'PUT',
+                                      body: JSON.stringify({ active: nextActive })
+                                    });
+                                    if (!res?.success) return showToast(res?.message || 'Failed to update status');
+                                    setFoodCategories((p) => p.map((x) => (x.id === c.id ? { ...x, active: nextActive } : x)));
+                                  }}
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-black cursor-pointer ${c.active !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-600'}`}
+                                >
+                                  {c.active !== false ? 'Active' : 'Disabled'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingFoodCatId(c.id);
+                                    setEditingFoodCatName(c.name);
+                                  }}
+                                  className="p-1 text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
+                                  title="Edit category"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!window.confirm(`Delete category "${c.name}"?`)) return;
+                                    const res = await strictApiRequest(`/admin/food-categories/${c.id}`, { method: 'DELETE' });
+                                    if (!res?.success) return showToast(res?.message || 'Failed to delete category');
+                                    setFoodCategories((p) => p.filter((x) => x.id !== c.id));
+                                    showToast(`Deleted "${c.name}"`);
+                                  }}
+                                  className="p-1 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
+                                  title="Delete category"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs">
+                    <div>
+                      <h3 className="font-black text-sm text-gray-900">Vendor Category Requests ({categoryRequests.filter((r) => r.status === 'pending').length} Pending)</h3>
+                      <p className="text-[11px] text-gray-500">Approve to add the requested category to global food categories</p>
+                    </div>
+                    <div className="space-y-2 max-h-72 overflow-y-auto">
+                      {categoryRequests.length === 0 ? (
+                        <p className="text-xs text-gray-500 py-6 text-center">No vendor category requests yet.</p>
+                      ) : (
+                        categoryRequests.map((reqItem) => {
+                          const st = String(reqItem.status || 'pending').toLowerCase();
+                          return (
+                            <div key={reqItem.id} className="p-3 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="font-black text-gray-900 truncate">{reqItem.category_name}</p>
+                                <p className="text-[11px] text-gray-500 truncate">Requested by {reqItem.restaurant_name || reqItem.restaurant_id}</p>
+                              </div>
+                              {st === 'pending' ? (
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = await strictApiRequest(`/admin/category-requests/${reqItem.id}`, {
+                                        method: 'PUT',
+                                        body: JSON.stringify({ status: 'approved' })
+                                      });
+                                      if (!res?.success) return showToast(res?.message || 'Failed to approve');
+                                      setCategoryRequests((p) => p.map((x) => (x.id === reqItem.id ? { ...x, status: 'approved' } : x)));
+                                      const catsRefresh = await apiRequest('/admin/food-categories');
+                                      if (catsRefresh?.success && Array.isArray(catsRefresh.data)) setFoodCategories(catsRefresh.data);
+                                      showToast(`Approved & added "${reqItem.category_name}"`);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-black text-[10px] cursor-pointer"
+                                  >
+                                    Approve &amp; Add
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = await strictApiRequest(`/admin/category-requests/${reqItem.id}`, {
+                                        method: 'PUT',
+                                        body: JSON.stringify({ status: 'rejected' })
+                                      });
+                                      if (!res?.success) return showToast(res?.message || 'Failed to reject');
+                                      setCategoryRequests((p) => p.map((x) => (x.id === reqItem.id ? { ...x, status: 'rejected' } : x)));
+                                      showToast(`Rejected "${reqItem.category_name}"`);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-red-50 text-red-600 font-black text-[10px] cursor-pointer"
+                                  >
+                                    Reject
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase shrink-0 ${st === 'approved' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
+                                  {st}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+
+              </div>    );
           })()}
 
           {/* 11. SUPPORT */}
           {activeNav === 'support' && (
             <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3">
-              <h2 className="font-black text-sm">Support Ticket Management ({filteredTickets.length})</h2>
-              {filteredTickets.length === 0 ? (
-                <p className="text-xs text-gray-500 py-4 text-center">No support tickets found.</p>
-              ) : filteredTickets.map((t) => (
-                <div key={t.id} className="p-3.5 rounded-xl bg-gray-50 border space-y-2 text-xs">
-                  <div className="flex justify-between items-center">
-                    <span className="font-black">#{t.id} · {t.subject}</span>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${t.status === 'resolved' ? 'bg-emerald-100 text-emerald-700' : 'bg-yellow-100 text-yellow-800'}`}>
-                      {t.status}
-                    </span>
-                  </div>
-                  <p className="text-gray-600">{t.message || `${t.userName} (${t.category})`}</p>
-                  {t.adminReply && (
-                    <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg">
-                      Admin Reply: {t.adminReply}
-                    </p>
-                  )}
-                  <button
-                    onClick={() => {
-                      setActionInput(t.adminReply || 'Resolved by Support');
-                      setActionError('');
-                      setActionDialog({
-                        mode: 'input',
-                        title: `Resolve Ticket #${t.id}`,
-                        label: 'Admin Support Reply',
-                        placeholder: 'Enter resolution message...',
-                        confirmText: 'Reply & Resolve',
-                        onConfirm: async (reply) => {
-                          if (!reply.trim()) {
-                            setActionError('Please enter a support reply.');
-                            return false;
-                          }
-                          const res = await strictApiRequest(`/support/tickets/${t.id}`, {
+              {(() => {
+                const activeTicket = selectedSupportTicketId
+                  ? tickets.find((x) => x.id === selectedSupportTicketId) || null
+                  : null;
+
+                if (activeTicket) {
+                  const rawMsg = String(activeTicket.message || '');
+                  const marker = '--- AI Chat Transcript ---';
+                  const hasTranscript = rawMsg.includes(marker);
+                  const [notePart, transcriptPart] = hasTranscript
+                    ? rawMsg.split(marker).map((s) => s.trim())
+                    : [rawMsg.trim(), ''];
+                  const chatLines = transcriptPart
+                    ? transcriptPart.split('\n').map((l) => l.trim()).filter(Boolean)
+                    : [];
+                  const attachUrl = activeTicket.attachment_url || activeTicket.attachmentUrl || '';
+
+                  return (
+                    <div className="space-y-4 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedSupportTicketId(null);
+                            setSupportReplyDraft('');
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 font-black text-gray-800 cursor-pointer transition"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          <span>Back to All Tickets</span>
+                        </button>
+                        <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${activeTicket.status === 'resolved' ? 'bg-emerald-100 text-emerald-700' : 'bg-yellow-100 text-yellow-800'}`}>
+                          {activeTicket.status}
+                        </span>
+                      </div>
+
+                      {/* Ticket Header */}
+                      <div className="p-4 rounded-2xl bg-[#10151F] text-white space-y-1">
+                        <div className="flex items-center gap-2 text-[10px] text-gray-400 font-bold uppercase">
+                          <span className="font-mono text-[#FFD000]">#{activeTicket.id}</span>
+                          <span>·</span>
+                          <span>{activeTicket.userType}</span>
+                          <span>·</span>
+                          <span>{activeTicket.category}</span>
+                        </div>
+                        <h3 className="font-black text-base text-white">{activeTicket.subject}</h3>
+                        <p className="text-[11px] text-gray-300">
+                          From: <strong className="text-white">{activeTicket.userName}</strong>
+                        </p>
+                      </div>
+
+                      {/* Conversation / Chat Transcript */}
+                      <div className="p-4 rounded-2xl bg-[#F4F6FA] border border-gray-200 space-y-3 max-h-[420px] overflow-y-auto">
+                        {notePart && (
+                          <div className="p-3 rounded-xl bg-white border border-gray-200 shadow-2xs">
+                            <span className="text-[10px] font-black uppercase text-gray-400 block mb-1">
+                              {hasTranscript ? 'User Note' : 'Message'}
+                            </span>
+                            <p className="text-xs text-gray-800 whitespace-pre-line leading-relaxed">{notePart}</p>
+                          </div>
+                        )}
+
+                        {chatLines.length > 0 && (
+                          <div className="space-y-2">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-gray-500 block">
+                              AI Support Chat History
+                            </span>
+                            {chatLines.map((line, idx) => {
+                              const isAi = /^AI:/i.test(line);
+                              const colonIdx = line.indexOf(':');
+                              const senderLabel = colonIdx > -1 ? line.slice(0, colonIdx).trim() : (isAi ? 'AI' : activeTicket.userName);
+                              const bodyText = colonIdx > -1 ? line.slice(colonIdx + 1).trim() : line;
+                              return (
+                                <div key={idx} className={`flex flex-col ${isAi ? 'items-start' : 'items-end'}`}>
+                                  <div
+                                    className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                                      isAi
+                                        ? 'bg-white border border-gray-200 text-gray-800 rounded-bl-xs shadow-2xs'
+                                        : 'bg-[#10151F] text-white rounded-br-xs shadow-xs'
+                                    }`}
+                                  >
+                                    <span className={`text-[9px] font-black uppercase block mb-0.5 ${isAi ? 'text-amber-600' : 'text-[#FFD000]'}`}>
+                                      {isAi ? 'V RIDE AI' : senderLabel}
+                                    </span>
+                                    <p className="whitespace-pre-line">{bodyText}</p>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {attachUrl && (
+                          <div className="p-3 rounded-xl bg-white border border-gray-200 space-y-1.5">
+                            <span className="text-[10px] font-black uppercase text-gray-400 block">Attachment</span>
+                            <img src={attachUrl} alt="Ticket attachment" className="max-h-52 rounded-lg border object-contain" />
+                          </div>
+                        )}
+
+                        {activeTicket.adminReply && (
+                          <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200">
+                            <span className="text-[10px] font-black uppercase text-emerald-700 block mb-1">
+                              Admin Support Reply
+                            </span>
+                            <p className="text-xs font-semibold text-emerald-950 whitespace-pre-line">
+                              {activeTicket.adminReply}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Reply & Resolve Form */}
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          const reply = supportReplyDraft.trim();
+                          if (!reply) return showToast('Please enter a support reply.');
+                          setResolvingTicket(true);
+                          const res = await strictApiRequest(`/support/tickets/${activeTicket.id}`, {
                             method: 'PUT',
-                            body: JSON.stringify({ status: 'resolved', admin_reply: reply.trim() })
+                            body: JSON.stringify({ status: 'resolved', admin_reply: reply })
                           });
+                          setResolvingTicket(false);
                           if (!res?.success) {
                             showToast(res?.message || 'Failed to update ticket');
-                            return false;
+                            return;
                           }
-                          setTickets((p) => p.map((x) => (x.id === t.id ? { ...x, status: 'resolved', adminReply: reply.trim() } : x)));
-                          addAudit('Resolved Support Ticket', 'Support', t.id);
-                          showToast(`Ticket #${t.id} resolved`);
-                          return true;
-                        }
-                      });
-                    }}
-                    className="px-3 py-1 rounded-lg bg-emerald-600 text-white font-black text-[11px]"
-                  >
-                    Reply &amp; Resolve
-                  </button>
-                </div>
-              ))}
+                          setTickets((p) => p.map((x) => (x.id === activeTicket.id ? { ...x, status: 'resolved', adminReply: reply } : x)));
+                          addAudit('Resolved Support Ticket', 'Support', activeTicket.id);
+                          showToast(`Ticket #${activeTicket.id} resolved`);
+                          setSupportReplyDraft('');
+                        }}
+                        className="p-3.5 rounded-2xl bg-gray-50 border border-gray-200 space-y-2.5"
+                      >
+                        <label className="text-[10px] font-black uppercase text-gray-500 block">
+                          Admin Reply &amp; Resolution
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={supportReplyDraft}
+                          onChange={(e) => setSupportReplyDraft(e.target.value)}
+                          placeholder="Write your reply to the user..."
+                          className="w-full p-2.5 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-[#FFD000]"
+                        />
+                        <div className="flex justify-end">
+                          <button
+                            type="submit"
+                            disabled={resolvingTicket}
+                            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>{resolvingTicket ? 'Sending...' : 'Reply & Resolve'}</span>
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  );
+                }
+
+                return (
+                  <>
+                    <h2 className="font-black text-sm">Support Ticket Management ({filteredTickets.length})</h2>
+                    {filteredTickets.length === 0 ? (
+                      <p className="text-xs text-gray-500 py-4 text-center">No support tickets found.</p>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {filteredTickets.map((t) => {
+                          const previewText = String(t.message || '').split('--- AI Chat Transcript ---')[0].trim()
+                            || `${t.userName} · ${t.category}`;
+                          const hasAiChat = String(t.message || '').includes('--- AI Chat Transcript ---');
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedSupportTicketId(t.id);
+                                setSupportReplyDraft(t.adminReply || '');
+                              }}
+                              className="w-full text-left p-3.5 rounded-xl bg-gray-50 hover:bg-amber-50/40 border border-gray-200 hover:border-[#FFD000] transition cursor-pointer flex items-center justify-between gap-3 text-xs"
+                            >
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-black text-gray-900">#{t.id} · {t.subject}</span>
+                                  {hasAiChat && (
+                                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[9px] font-black uppercase">
+                                      AI Chat Attached
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-gray-500 font-semibold">
+                                  {t.userName} ({t.userType}) · {t.category}
+                                </p>
+                                <p className="text-gray-600 line-clamp-1">{previewText}</p>
+                                {t.adminReply && (
+                                  <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg inline-block">
+                                    Admin Reply: {t.adminReply}
+                                  </p>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${t.status === 'resolved' ? 'bg-emerald-100 text-emerald-700' : 'bg-yellow-100 text-yellow-800'}`}>
+                                  {t.status}
+                                </span>
+                                <ChevronRight className="w-4 h-4 text-gray-400" />
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           )}
 
@@ -5363,12 +6494,42 @@ export const AdminDashboard = ({ onLogout }) => {
                     return;
                   }
                   addAudit('Sent Push Broadcast', 'Campaigns', broadcastForm.title);
-                  setBroadcastForm({ title: '', message: '', targetRole: 'all' });
-                  showToast('Broadcast notification sent!');
+                  setBroadcastForm({ title: '', message: '', targetRole: 'all', channels: ['in_app', 'push', 'whatsapp', 'sms', 'email'] });
+                  showToast('Announcement sent across selected channels!');
                 }}
                 className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3 text-xs"
               >
-                <h2 className="font-black text-sm">Push Broadcast Notification</h2>
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <h2 className="font-black text-sm">Admin Announcements &amp; Multi-Channel Broadcast</h2>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {[
+                      { id: 'push', label: 'Push' },
+                      { id: 'whatsapp', label: 'WhatsApp' },
+                      { id: 'sms', label: 'SMS' },
+                      { id: 'email', label: 'Email' }
+                    ].map((ch) => {
+                      const active = (broadcastForm.channels || []).includes(ch.id);
+                      return (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          onClick={() =>
+                            setBroadcastForm((p) => {
+                              const curr = p.channels || ['in_app'];
+                              const next = curr.includes(ch.id) ? curr.filter((x) => x !== ch.id) : [...curr, ch.id];
+                              return { ...p, channels: next.includes('in_app') ? next : ['in_app', ...next] };
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-black border cursor-pointer transition ${
+                            active ? 'bg-[#10151F] text-[#FFD000] border-[#10151F]' : 'bg-gray-100 text-gray-500 border-gray-200'
+                          }`}
+                        >
+                          {active ? `✓ ${ch.label}` : ch.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                   <input
                     required
@@ -5377,16 +6538,16 @@ export const AdminDashboard = ({ onLogout }) => {
                     onChange={(e) => setBroadcastForm((p) => ({ ...p, title: e.target.value }))}
                     className="p-2.5 rounded-xl border font-semibold"
                   />
-                  <select
+                  <CustomSelect
                     value={broadcastForm.targetRole}
-                    onChange={(e) => setBroadcastForm((p) => ({ ...p, targetRole: e.target.value }))}
-                    className="p-2.5 rounded-xl border font-bold bg-white"
-                  >
-                    <option value="all">All Users & Partners</option>
-                    <option value="customer">Customers Only</option>
-                    <option value="rider">Riders Only</option>
-                    <option value="vendor">Restaurants Only</option>
-                  </select>
+                    onChange={(val) => setBroadcastForm((p) => ({ ...p, targetRole: val }))}
+                    options={[
+                      { value: 'all', label: 'All Users & Partners' },
+                      { value: 'customer', label: 'Customers Only' },
+                      { value: 'rider', label: 'Riders Only' },
+                      { value: 'vendor', label: 'Restaurants Only' }
+                    ]}
+                  />
                   <button type="submit" className="py-2.5 px-4 rounded-xl bg-[#FFD000] text-black font-black">
                     Send Broadcast
                   </button>
@@ -5432,7 +6593,7 @@ export const AdminDashboard = ({ onLogout }) => {
                         }
                         setBanners((p) => p.map((x) => (x.id === editingBannerId ? (res.data || { ...x, ...payload }) : x)));
                         setEditingBannerId(null);
-                        setNewBanner({ title: '', subtitle: '', button_text: 'Order Now', code: '', service: 'food' });
+                        setNewBanner({ title: '', subtitle: '', button_text: 'Order Now', code: '', service: 'food', image: '' });
                         addAudit('Updated Banner', 'CMS', res.data?.title || payload.title);
                         showToast('Banner updated!');
                         return;
@@ -5446,7 +6607,7 @@ export const AdminDashboard = ({ onLogout }) => {
                         return;
                       }
                       if (res.data) setBanners((p) => [res.data, ...p]);
-                      setNewBanner({ title: '', subtitle: '', button_text: 'Order Now', code: '', service: 'food' });
+                      setNewBanner({ title: '', subtitle: '', button_text: 'Order Now', code: '', service: 'food', image: '' });
                       addAudit('Created Banner', 'CMS', res.data?.title || payload.title);
                       showToast('Banner created!');
                     }}
@@ -5457,21 +6618,92 @@ export const AdminDashboard = ({ onLogout }) => {
                       <input required placeholder="Banner Title" value={newBanner.title} onChange={(e) => setNewBanner((p) => ({ ...p, title: e.target.value }))} className="w-full p-2 rounded-xl border" />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Subtitle</label>
-                      <input placeholder="Subtitle" value={newBanner.subtitle} onChange={(e) => setNewBanner((p) => ({ ...p, subtitle: e.target.value }))} className="w-full p-2 rounded-xl border" />
+                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Subtitle / Message</label>
+                      <input placeholder="Subtitle or partner announcement" value={newBanner.subtitle} onChange={(e) => setNewBanner((p) => ({ ...p, subtitle: e.target.value }))} className="w-full p-2 rounded-xl border" />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Promo Code</label>
+                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Promo Code (Optional)</label>
                       <input placeholder="Promo Code" value={newBanner.code} onChange={(e) => setNewBanner((p) => ({ ...p, code: e.target.value }))} className="w-full p-2 rounded-xl border uppercase" />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Service Category</label>
-                      <select value={newBanner.service} onChange={(e) => setNewBanner((p) => ({ ...p, service: e.target.value }))} className="w-full p-2 rounded-xl border font-bold bg-white">
-                        <option value="food">Food</option><option value="ride">Rides</option><option value="parcel">Parcel</option>
-                      </select>
+                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Target Audience</label>
+                      <CustomSelect
+                        value={newBanner.service}
+                        onChange={(val) => setNewBanner((p) => ({ ...p, service: val }))}
+                        options={[
+                          { value: 'food', label: 'Customer · Food' },
+                          { value: 'ride', label: 'Customer · Rides' },
+                          { value: 'parcel', label: 'Customer · Parcel' },
+                          { value: 'vendor', label: 'Vendors / Restaurants' },
+                          { value: 'rider', label: 'Riders / Drivers' },
+                          { value: 'partners', label: 'All Partners (Vendors & Riders)' }
+                        ]}
+                      />
+                    </div>
+                    <div className="col-span-2 space-y-1.5">
+                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Banner Image (Upload or Paste URL)</label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="px-3 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 border border-gray-300 text-[11px] font-black text-gray-800 cursor-pointer shrink-0">
+                          {bannerUploading ? 'Uploading...' : 'Upload Image'}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            disabled={bannerUploading}
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              setBannerUploading(true);
+                              try {
+                                const uploadRes = await uploadMediaToS3(file, 'banners');
+                                const uploadedUrl = typeof uploadRes === 'string'
+                                  ? uploadRes
+                                  : (uploadRes?.success ? (uploadRes.url || uploadRes.data?.url || uploadRes.fileUrl || '') : '');
+                                if (uploadedUrl && /^(https?:\/\/|data:image\/|\/)/i.test(uploadedUrl)) {
+                                  setNewBanner((p) => ({ ...p, image: uploadedUrl }));
+                                  showToast('Banner image uploaded!');
+                                } else {
+                                  const reader = new FileReader();
+                                  reader.onload = () => {
+                                    setNewBanner((p) => ({ ...p, image: String(reader.result || '') }));
+                                    showToast('Banner image attached!');
+                                  };
+                                  reader.readAsDataURL(file);
+                                }
+                              } finally {
+                                setBannerUploading(false);
+                                e.target.value = '';
+                              }
+                            }}
+                          />
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Or paste image URL (https://...)"
+                          value={newBanner.image || ''}
+                          onChange={(e) => setNewBanner((p) => ({ ...p, image: e.target.value }))}
+                          className="flex-1 min-w-[160px] p-2 rounded-xl border"
+                        />
+                        {newBanner.image && (
+                          <button
+                            type="button"
+                            onClick={() => setNewBanner((p) => ({ ...p, image: '' }))}
+                            className="px-2.5 py-2 rounded-xl bg-red-50 text-red-600 font-bold text-[11px] cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                      {typeof newBanner.image === 'string' && /^(https?:\/\/|data:image\/|\/)/i.test(newBanner.image.trim()) && (
+                        <img
+                          src={newBanner.image}
+                          alt="Banner preview"
+                          className="w-full h-24 object-cover rounded-xl border border-gray-200 mt-1"
+                        />
+                      )}
                     </div>
                     <div className="col-span-2 flex gap-2">
-                      <button type="submit" className="flex-1 py-2 rounded-xl bg-[#FFD000] text-black font-black cursor-pointer">
+                      <button type="submit" disabled={bannerUploading} className="flex-1 py-2 rounded-xl bg-[#FFD000] text-black font-black cursor-pointer">
                         {editingBannerId ? 'Save Banner Changes' : '+ Add Banner'}
                       </button>
                       {editingBannerId && (
@@ -5479,7 +6711,7 @@ export const AdminDashboard = ({ onLogout }) => {
                           type="button"
                           onClick={() => {
                             setEditingBannerId(null);
-                            setNewBanner({ title: '', subtitle: '', button_text: 'Order Now', code: '', service: 'food' });
+                            setNewBanner({ title: '', subtitle: '', button_text: 'Order Now', code: '', service: 'food', image: '' });
                           }}
                           className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-black cursor-pointer"
                         >
@@ -5491,9 +6723,17 @@ export const AdminDashboard = ({ onLogout }) => {
                   <div className="space-y-2 max-h-60 overflow-y-auto">
                     {banners.map((b) => (
                       <div key={b.id} className={`p-2.5 rounded-xl border flex justify-between items-center gap-2 ${editingBannerId === b.id ? 'bg-amber-50/70 border-[#FFD000] ring-1 ring-[#FFD000]' : 'bg-gray-50'}`}>
-                        <div className="min-w-0">
-                          <span className="font-black block truncate">{b.title}</span>
-                          <span className="text-[10px] text-gray-500">{b.service} {b.code ? `· ${b.code}` : ''}</span>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {typeof b.image === 'string' && /^(https?:\/\/|data:image\/|\/)/i.test(b.image.trim()) && (
+                            <img src={b.image} alt={b.title} className="w-12 h-9 rounded-lg object-cover border border-gray-200 shrink-0" />
+                          )}
+                          <div className="min-w-0">
+                            <span className="font-black block truncate">{b.title}</span>
+                            <span className="text-[10px] text-gray-500 uppercase font-bold">
+                              {b.service === 'vendor' ? 'Vendors' : b.service === 'rider' ? 'Riders' : b.service === 'partners' ? 'Vendors & Riders' : b.service}
+                              {b.code ? ` · ${b.code}` : ''}
+                            </span>
+                          </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
@@ -5517,7 +6757,8 @@ export const AdminDashboard = ({ onLogout }) => {
                                 subtitle: b.subtitle || '',
                                 button_text: b.button_text || 'Order Now',
                                 code: b.code || '',
-                                service: b.service || 'food'
+                                service: b.service || 'food',
+                                image: b.image || ''
                               });
                             }}
                             className="p-1 text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
@@ -5533,7 +6774,7 @@ export const AdminDashboard = ({ onLogout }) => {
                               if (!res?.success) return showToast(res?.message || 'Failed to delete banner');
                               if (editingBannerId === b.id) {
                                 setEditingBannerId(null);
-                                setNewBanner({ title: '', subtitle: '', button_text: 'Order Now', code: '', service: 'food' });
+                                setNewBanner({ title: '', subtitle: '', button_text: 'Order Now', code: '', service: 'food', image: '' });
                               }
                               setBanners((p) => p.filter((x) => x.id !== b.id));
                               addAudit('Deleted Banner', 'CMS', b.title || b.id);
@@ -5713,6 +6954,119 @@ export const AdminDashboard = ({ onLogout }) => {
                   </div>
                 </div>
               </div>
+
+              {/* Vendor Offer & Coupon Approvals */}
+              <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3 text-xs">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <h3 className="font-black text-sm text-gray-900">Vendor Offer & Coupon Approvals</h3>
+                    <p className="text-[11px] text-gray-500 font-medium">High-value vendor promotions (&gt;30% or &gt;₹150) require Admin approval before going live</p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-[11px] font-black">
+                    {[...(vendorPromos.offers || []), ...(vendorPromos.coupons || [])].filter((p) => p.approval_status === 'pending_approval').length} Pending
+                  </span>
+                </div>
+
+                {(() => {
+                  const combined = [
+                    ...(vendorPromos.offers || []).map((o) => ({ ...o, promoType: 'offer' })),
+                    ...(vendorPromos.coupons || []).map((c) => ({ ...c, promoType: 'coupon' }))
+                  ].sort((a, b) => {
+                    const aPend = a.approval_status === 'pending_approval' ? 0 : 1;
+                    const bPend = b.approval_status === 'pending_approval' ? 0 : 1;
+                    return aPend - bPend;
+                  });
+                  if (combined.length === 0) {
+                    return <p className="text-xs text-gray-400 py-4 text-center font-semibold">No vendor offers or coupons submitted yet.</p>;
+                  }
+                  const handlePromoDecision = async (item, status) => {
+                    const res = await strictApiRequest(`/admin/vendor-promos/${item.promoType}/${item.id}/decide`, {
+                      method: 'PUT',
+                      body: JSON.stringify({ status })
+                    });
+                    if (!res?.success) {
+                      showToast(res?.message || 'Failed to update promo status');
+                      return;
+                    }
+                    setVendorPromos((prev) => ({
+                      offers: item.promoType === 'offer'
+                        ? (prev.offers || []).map((x) => (x.id === item.id ? { ...x, approval_status: status, active: status === 'approved' } : x))
+                        : prev.offers,
+                      coupons: item.promoType === 'coupon'
+                        ? (prev.coupons || []).map((x) => (x.id === item.id ? { ...x, approval_status: status, active: status === 'approved' } : x))
+                        : prev.coupons
+                    }));
+                    addAudit(`${status} Vendor ${item.promoType}`, 'Campaigns', item.code || item.title);
+                    showToast(`Vendor ${item.promoType} ${status}!`);
+                  };
+                  return (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {combined.map((item) => {
+                        const dType = item.discount_type || 'percent';
+                        const dVal = Number(item.discount_value ?? item.discount_percent ?? 0);
+                        const approval = item.approval_status || 'approved';
+                        return (
+                          <div
+                            key={`${item.promoType}-${item.id}`}
+                            className={`p-3.5 rounded-xl border space-y-2 ${approval === 'pending_approval' ? 'bg-amber-50/40 border-amber-200' : 'bg-gray-50 border-gray-200'}`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-black uppercase ${item.promoType === 'coupon' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}>
+                                    {item.promoType}
+                                  </span>
+                                  {item.code && <span className="font-black text-gray-900">{item.code}</span>}
+                                  <span className="font-bold text-gray-800 truncate">{item.title}</span>
+                                </div>
+                                <p className="text-[11px] text-gray-600 font-semibold mt-0.5">
+                                  {item.restaurant_name || item.restaurant_id} · {dType === 'flat' ? `Flat ₹${dVal} OFF` : `${dVal}% OFF`}
+                                  {Number(item.max_discount || 0) > 0 && dType === 'percent' ? ` (Max ₹${item.max_discount})` : ''}
+                                  {` · Min ₹${Number(item.min_order || 0)}`}
+                                </p>
+                                <p className="text-[10px] text-gray-400 font-medium">
+                                  Scope: {item.scope === 'all' || !item.scope ? 'Storewide' : `${item.scope} (${item.target_name || item.target_id})`}
+                                  {item.start_date ? ` · Start: ${item.start_date}` : ''}
+                                  {item.valid_until ? ` · Till: ${item.valid_until}` : ''}
+                                  {item.promoType === 'coupon' && Number(item.usage_limit || 0) > 0 ? ` · Limit: ${item.used_count || 0}/${item.usage_limit}` : ''}
+                                </p>
+                              </div>
+                              <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                approval === 'pending_approval'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : approval === 'rejected'
+                                    ? 'bg-red-100 text-red-700'
+                                    : 'bg-emerald-100 text-emerald-700'
+                              }`}>
+                                {approval === 'pending_approval' ? 'Pending' : approval === 'rejected' ? 'Rejected' : 'Approved'}
+                              </span>
+                            </div>
+
+                            {approval === 'pending_approval' && (
+                              <div className="flex items-center justify-end gap-2 pt-2 border-t border-amber-200/60">
+                                <button
+                                  type="button"
+                                  onClick={() => handlePromoDecision(item, 'rejected')}
+                                  className="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold text-[11px] cursor-pointer"
+                                >
+                                  Reject
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handlePromoDecision(item, 'approved')}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] cursor-pointer"
+                                >
+                                  Approve &amp; Go Live
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
             </div>
           )}
 
@@ -5738,12 +7092,16 @@ export const AdminDashboard = ({ onLogout }) => {
                 <h2 className="font-black text-sm">Create Support / Operations Admin</h2>
                 <input required placeholder="Full Name" value={newAdmin.name} onChange={(e) => setNewAdmin((p) => ({ ...p, name: e.target.value }))} className="w-full p-2.5 rounded-xl border text-xs" />
                 <input required type="email" placeholder="Email" value={newAdmin.email} onChange={(e) => setNewAdmin((p) => ({ ...p, email: e.target.value }))} className="w-full p-2.5 rounded-xl border text-xs" />
-                <select value={newAdmin.role} onChange={(e) => setNewAdmin((p) => ({ ...p, role: e.target.value }))} className="w-full p-2.5 rounded-xl border text-xs font-bold">
-                  <option>Support Admin</option><option>Operations Admin</option><option>Finance Admin</option><option>Restaurant Admin</option><option>Rider Admin</option>
-                </select>
-                <select value={newAdmin.city} onChange={(e) => setNewAdmin((p) => ({ ...p, city: e.target.value }))} className="w-full p-2.5 rounded-xl border text-xs font-bold">
-                  <option>All Cities</option><option>Hyderabad</option><option>Vijayawada</option><option>Guntur</option>
-                </select>
+                <CustomSelect
+                  value={newAdmin.role}
+                  onChange={(val) => setNewAdmin((p) => ({ ...p, role: val }))}
+                  options={['Support Admin', 'Operations Admin', 'Finance Admin', 'Restaurant Admin', 'Rider Admin']}
+                />
+                <CustomSelect
+                  value={newAdmin.city}
+                  onChange={(val) => setNewAdmin((p) => ({ ...p, city: val }))}
+                  options={['All Cities', 'Hyderabad', 'Vijayawada', 'Guntur']}
+                />
                 <button type="submit" className="w-full py-2.5 rounded-xl bg-[#FFD000] text-black font-black text-xs">+ Create Admin</button>
               </form>
 

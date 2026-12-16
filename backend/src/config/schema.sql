@@ -280,6 +280,8 @@ CREATE TABLE IF NOT EXISTS coupons (
   discount_value NUMERIC(10, 2) DEFAULT 0,
   min_order NUMERIC(10, 2) DEFAULT 0,
   max_discount NUMERIC(10, 2) DEFAULT 0,
+  restaurant_id TEXT,
+  valid_until TEXT,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

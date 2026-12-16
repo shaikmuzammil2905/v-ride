@@ -4,6 +4,41 @@ import { emitSocketEvent } from '../config/socket.js';
 import { getActiveBoundary, validateRouteAgainstBoundary, doesRideMatchRiderZone, doesVehicleTypeMatch } from '../services/boundaryService.js';
 import { disburseBankPayout, isRazorpayXConfigured } from '../services/payoutGateway.js';
 import { getEffectiveSurge } from '../services/autoSurgeService.js';
+import { ensurePromoSchema } from './unifiedPartnerController.js';
+import { dispatchNotification, ensureNotificationSchema } from '../services/notificationService.js';
+
+const computePromoDiscount = (promo, items, subtotal, todayIso) => {
+  if (!promo) return 0;
+  if (promo.approval_status && promo.approval_status !== 'approved') return 0;
+  if (promo.start_date && promo.start_date > todayIso) return 0;
+  if (promo.valid_until && promo.valid_until < todayIso) return 0;
+  if (Number(promo.usage_limit || 0) > 0 && Number(promo.used_count || 0) >= Number(promo.usage_limit)) return 0;
+  if (subtotal < Number(promo.min_order || 0)) return 0;
+
+  let eligibleSubtotal = subtotal;
+  if (promo.scope === 'product') {
+    eligibleSubtotal = items.reduce((sum, it) => {
+      const matchId = promo.target_id && String(it.id || '') === String(promo.target_id);
+      const matchName = promo.target_name && String(it.name || '').trim().toLowerCase() === String(promo.target_name).trim().toLowerCase();
+      return (matchId || matchName) ? sum + Number(it.price || 0) * Number(it.quantity || 1) : sum;
+    }, 0);
+  } else if (promo.scope === 'category') {
+    const targetCat = String(promo.target_name || promo.target_id || '').trim().toLowerCase();
+    eligibleSubtotal = items.reduce((sum, it) => {
+      const itemCat = String(it.category || '').trim().toLowerCase();
+      return targetCat && itemCat === targetCat ? sum + Number(it.price || 0) * Number(it.quantity || 1) : sum;
+    }, 0);
+  }
+  if (eligibleSubtotal <= 0) return 0;
+
+  const dType = promo.discount_type || 'percent';
+  const dVal = Number(promo.discount_value ?? promo.discount_percent ?? 0);
+  if (dVal <= 0) return 0;
+  if (dType === 'flat') return Math.min(eligibleSubtotal, dVal);
+  const rawDisc = Math.round(eligibleSubtotal * (dVal / 100));
+  const capped = Number(promo.max_discount || 0) > 0 ? Math.min(Number(promo.max_discount), rawDisc) : rawDisc;
+  return Math.min(eligibleSubtotal, capped);
+};
 
 const haversineKm = (lat1, lon1, lat2, lon2) => {
   const toRad = (v) => (v * Math.PI) / 180;
@@ -263,6 +298,19 @@ export const rideController = {
         ? nearbyRiders
         : vehicleMatchedRiders.filter((r) => doesRideMatchRiderZone(ride, r));
       targetRiders.forEach((r) => emitSocketEvent('job:new', jobPayload, `rider:${r.id}`));
+
+      if (userId) {
+        await dispatchNotification({
+          title: `Ride Booked — ${ride.vehicle_type}`,
+          message: `Booking #${ride.id} from ${ride.pickup_location} to ${ride.drop_location} · Est. Fare ₹${Number(ride.fare || 0)} · OTP: ${ride.otp}`,
+          targetRole: userId,
+          userId,
+          socketRoom: `customer:${userId}`,
+          category: 'booking',
+          channels: ['in_app', 'push', 'whatsapp', 'sms'],
+          meta: { bookingId: ride.id, type: 'ride', fare: Number(ride.fare || 0), otp: ride.otp }
+        });
+      }
 
       res.json({ success: true, message: 'Ride booked successfully', ride });
     } catch (err) {
@@ -606,6 +654,18 @@ export const parcelController = {
       packageType: parcel.package_type,
       raw: parcel
     }, 'riders');
+    if (userId) {
+      await dispatchNotification({
+        title: `Parcel Booked — #${parcel.id}`,
+        message: `Pickup: ${parcel.pickup_address} → Drop: ${parcel.drop_address} · Fare ₹${Number(parcel.fare || 0)} · OTP: ${parcel.otp}`,
+        targetRole: userId,
+        userId,
+        socketRoom: `customer:${userId}`,
+        category: 'booking',
+        channels: ['in_app', 'push', 'whatsapp', 'sms'],
+        meta: { bookingId: parcel.id, type: 'parcel', fare: Number(parcel.fare || 0), otp: parcel.otp }
+      });
+    }
     res.json({ success: true, parcel });
   },
 
@@ -778,7 +838,7 @@ export const foodController = {
 
     const itemIds = items.map((i) => i.id).filter(Boolean);
     const { rows: dbMenuRows } = itemIds.length
-      ? await query('SELECT id, price, name FROM menu_items WHERE id = ANY($1::text[])', [itemIds])
+      ? await query('SELECT id, price, name, category FROM menu_items WHERE id = ANY($1::text[])', [itemIds])
       : { rows: [] };
     const menuMap = new Map(dbMenuRows.map((m) => [m.id, m]));
 
@@ -797,33 +857,53 @@ export const foodController = {
         return res.status(400).json({ success: false, message: `Unknown menu item: ${it.name || it.id}` });
       }
       serverSubtotal += unitPrice * qty;
-      sanitizedItems.push({ ...it, name: dbMenu?.name || it.name, price: unitPrice, quantity: qty });
+      sanitizedItems.push({ ...it, name: dbMenu?.name || it.name, category: dbMenu?.category || it.category || '', price: unitPrice, quantity: qty });
     }
 
+    await ensurePromoSchema();
+    const todayIso = new Date().toISOString().slice(0, 10);
     const serverTax = Math.round(serverSubtotal * 0.05);
     let serverDiscount = 0;
+    let appliedCouponId = null;
+    let appliedOfferId = null;
     const cleanCode = String(couponCode || '').trim().toUpperCase();
     if (cleanCode) {
-      const { rows: cpnRows } = await query('SELECT * FROM coupons WHERE UPPER(code) = $1 AND active = TRUE LIMIT 1', [cleanCode]);
+      const { rows: cpnRows } = await query(
+        `SELECT * FROM coupons
+         WHERE UPPER(code) = $1
+           AND active = TRUE
+           AND (approval_status IS NULL OR approval_status = 'approved')
+           AND (restaurant_id IS NULL OR restaurant_id = '' OR restaurant_id = $2)
+         LIMIT 1`,
+        [cleanCode, restaurantId]
+      );
       const cpn = cpnRows[0];
-      if (cpn && serverSubtotal >= Number(cpn.min_order || 0)) {
-        if (cpn.discount_type === 'percent') {
-          const rawDisc = Math.round(serverSubtotal * (Number(cpn.discount_value || 0) / 100));
-          serverDiscount = cpn.max_discount ? Math.min(Number(cpn.max_discount), rawDisc) : rawDisc;
-        } else {
-          serverDiscount = Math.min(serverSubtotal, Number(cpn.discount_value || 0));
-        }
+      const disc = computePromoDiscount(cpn, sanitizedItems, serverSubtotal, todayIso);
+      if (disc > 0) {
+        serverDiscount = disc;
+        appliedCouponId = cpn.id;
       }
     }
     if (serverDiscount === 0) {
-      const todayIso = new Date().toISOString().slice(0, 10);
       const { rows: offerRows } = await query(
-        "SELECT * FROM vendor_offers WHERE restaurant_id = $1 AND active = TRUE AND (valid_until IS NULL OR valid_until = '' OR valid_until >= $2) ORDER BY discount_percent DESC",
-        [restaurantId, todayIso]
+        `SELECT * FROM vendor_offers
+         WHERE restaurant_id = $1
+           AND active = TRUE
+           AND (approval_status IS NULL OR approval_status = 'approved')`,
+        [restaurantId]
       );
-      const eligibleOffer = offerRows.find((o) => serverSubtotal >= Number(o.min_order || 0));
-      if (eligibleOffer && Number(eligibleOffer.discount_percent || 0) > 0) {
-        serverDiscount = Math.min(serverSubtotal, Math.round(serverSubtotal * (Number(eligibleOffer.discount_percent) / 100)));
+      let bestDisc = 0;
+      let bestOffer = null;
+      for (const off of offerRows) {
+        const disc = computePromoDiscount(off, sanitizedItems, serverSubtotal, todayIso);
+        if (disc > bestDisc) {
+          bestDisc = disc;
+          bestOffer = off;
+        }
+      }
+      if (bestDisc > 0 && bestOffer) {
+        serverDiscount = bestDisc;
+        appliedOfferId = bestOffer.id;
       }
     }
     const serverTotal = Math.max(0, serverSubtotal + deliveryFee + serverTax - serverDiscount);
@@ -855,6 +935,28 @@ export const foodController = {
           serverSubtotal, deliveryFee, serverTax, serverDiscount, serverTotal, deliveryAddress, paymentMethod, otp
         ]
       );
+      if (appliedCouponId) {
+        await client.query(
+          `UPDATE coupons
+           SET used_count = COALESCE(used_count, 0) + 1,
+               total_discount_given = COALESCE(total_discount_given, 0) + $1,
+               revenue_generated = COALESCE(revenue_generated, 0) + $2,
+               updated_at = NOW()
+           WHERE id = $3`,
+          [serverDiscount, serverTotal, appliedCouponId]
+        );
+      }
+      if (appliedOfferId) {
+        await client.query(
+          `UPDATE vendor_offers
+           SET used_count = COALESCE(used_count, 0) + 1,
+               total_discount_given = COALESCE(total_discount_given, 0) + $1,
+               revenue_generated = COALESCE(revenue_generated, 0) + $2,
+               updated_at = NOW()
+           WHERE id = $3`,
+          [serverDiscount, serverTotal, appliedOfferId]
+        );
+      }
       return { order: rows[0] };
     });
 
@@ -863,6 +965,28 @@ export const foodController = {
     }
     const order = result.order;
     emitSocketEvent('order:new', order, 'vendors');
+    await dispatchNotification({
+      title: `New Order #${order.id} — ₹${Number(order.total || 0)}`,
+      message: `${userName || 'Customer'} ordered ${sanitizedItems.length} item(s) · ${String(paymentMethod || 'COD').toUpperCase()}`,
+      targetRole: restaurantId,
+      userId: restaurantId,
+      socketRoom: `vendor:${restaurantId}`,
+      category: 'order',
+      channels: ['in_app', 'push', 'whatsapp', 'sms'],
+      meta: { orderId: order.id, total: Number(order.total || 0), itemCount: sanitizedItems.length }
+    });
+    if (userId) {
+      await dispatchNotification({
+        title: `Order & Payment Confirmed — #${order.id}`,
+        message: `₹${Number(order.total || 0)} (${String(paymentMethod || 'COD').toUpperCase()}) for ${rest?.name || restaurantName || 'your order'} · OTP: ${order.otp}`,
+        targetRole: userId,
+        userId,
+        socketRoom: `customer:${userId}`,
+        category: 'payment',
+        channels: ['in_app', 'push', 'email'],
+        meta: { orderId: order.id, amount: Number(order.total || 0), paymentMethod }
+      });
+    }
     res.json({ success: true, order });
   },
 
@@ -1241,27 +1365,22 @@ export const adminController = {
   },
 
   broadcastNotification: async (req, res) => {
-    const { title, message, targetRole = 'all', targetId = null } = req.body;
+    const { title, message, targetRole = 'all', targetId = null, channels } = req.body;
     const effectiveRole = targetId && targetRole === 'rider' ? `rider:${targetId}` : targetRole;
-    const { rows } = await query(
-      `INSERT INTO notifications (id, title, message, target_role)
-       VALUES ($1,$2,$3,$4) RETURNING *`,
-      [`ntf_${uuidv4().slice(0, 8)}`, title, message, effectiveRole]
-    );
-    const notif = rows[0];
-    if (notif) {
-      const payload = {
-        id: notif.id,
-        title: notif.title,
-        message: notif.message,
-        targetRole: notif.target_role,
-        created_at: notif.created_at
-      };
-      if (targetId && targetRole === 'rider') {
-        emitSocketEvent('rider:notification', payload, `rider:${targetId}`);
-      } else if (['all', 'rider', 'riders'].includes(String(targetRole).toLowerCase())) {
-        emitSocketEvent('rider:notification', payload, 'riders');
-      }
+    const notif = await dispatchNotification({
+      title,
+      message,
+      targetRole: effectiveRole,
+      userId: targetId || null,
+      socketRoom: targetId && targetRole === 'rider' ? `rider:${targetId}` : (['all', 'rider', 'riders'].includes(String(targetRole).toLowerCase()) ? 'riders' : null),
+      category: 'announcement',
+      channels: Array.isArray(channels) && channels.length ? channels : ['in_app', 'push', 'whatsapp', 'sms', 'email'],
+      meta: { adminAnnouncement: true, targetRole }
+    });
+    if (notif && (targetId && targetRole === 'rider')) {
+      emitSocketEvent('rider:notification', notif, `rider:${targetId}`);
+    } else if (notif && ['all', 'rider', 'riders'].includes(String(targetRole).toLowerCase())) {
+      emitSocketEvent('rider:notification', notif, 'riders');
     }
     res.json({ success: true, notification: notif });
   }
@@ -1404,6 +1523,16 @@ export const walletController = {
         transaction: txRows[0]
       };
     });
+    await dispatchNotification({
+      title: `Wallet Top-up Confirmed — ₹${amt}`,
+      message: `₹${amt} added to your V RIDE Wallet. Updated balance: ₹${result.balance}`,
+      targetRole: userId,
+      userId,
+      socketRoom: `customer:${userId}`,
+      category: 'payment',
+      channels: ['in_app', 'push', 'sms', 'email'],
+      meta: { amount: amt, balance: result.balance }
+    });
     res.json({ success: true, ...result });
   }
 };
@@ -1416,8 +1545,41 @@ export const cmsController = {
   },
 
   getCoupons: async (req, res) => {
-    const { rows } = await query('SELECT * FROM coupons WHERE active = TRUE');
+    await ensurePromoSchema();
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const { rows } = await query(
+      `SELECT * FROM coupons
+       WHERE active = TRUE
+         AND (approval_status IS NULL OR approval_status = 'approved')
+         AND (start_date IS NULL OR start_date = '' OR start_date <= $1)
+         AND (valid_until IS NULL OR valid_until = '' OR valid_until >= $1)
+         AND (usage_limit IS NULL OR usage_limit = 0 OR COALESCE(used_count, 0) < usage_limit)
+       ORDER BY created_at DESC`,
+      [todayIso]
+    );
     res.json({ success: true, coupons: rows });
+  },
+
+  getNotifications: async (req, res) => {
+    await ensureNotificationSchema();
+    const uid = String(req.authUser?.id || req.query.userId || '').trim();
+    const { rows } = uid
+      ? await query(
+        `SELECT id, title, message, target_role, category, channels, meta, is_read, created_at
+         FROM notifications
+         WHERE target_role IN ('all', 'customer', 'customers', $1)
+         ORDER BY created_at DESC
+         LIMIT 40`,
+        [uid]
+      )
+      : await query(
+        `SELECT id, title, message, target_role, category, channels, meta, is_read, created_at
+         FROM notifications
+         WHERE target_role IN ('all', 'customer', 'customers')
+         ORDER BY created_at DESC
+         LIMIT 40`
+      );
+    res.json({ success: true, notifications: rows });
   },
 
   submitTicket: async (req, res) => {
@@ -1431,6 +1593,26 @@ export const cmsController = {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'open') RETURNING *`,
       [`tkt_${uuidv4().slice(0, 8)}`, userId, userName, role, category, orderId || null, subject, message, attachmentUrl || null]
     );
-    res.json({ success: true, ticket: rows[0] });
+    const ticket = rows[0];
+    await dispatchNotification({
+      title: `New Customer Enquiry #${ticket.id}`,
+      message: `${userName} (${role}) · ${category}: ${subject}`,
+      targetRole: 'admin',
+      socketRoom: 'admin',
+      category: 'enquiry',
+      channels: ['in_app', 'push', 'email'],
+      meta: { ticketId: ticket.id, userId, role, category }
+    });
+    await dispatchNotification({
+      title: `Enquiry Received — #${ticket.id}`,
+      message: `We received your "${subject}" enquiry. Our support team will respond shortly.`,
+      targetRole: userId,
+      userId,
+      socketRoom: `${role === 'vendor' ? 'vendor' : role === 'rider' ? 'rider' : 'customer'}:${userId}`,
+      category: 'enquiry',
+      channels: ['in_app', 'push'],
+      meta: { ticketId: ticket.id }
+    });
+    res.json({ success: true, ticket });
   }
 };
