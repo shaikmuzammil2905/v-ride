@@ -119,7 +119,9 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', autoOpenCart 
 
   useEffect(() => {
     apiRequest('/cms/coupons').then((res) => {
-      if (res?.success && Array.isArray(res.coupons)) setDbCoupons(res.coupons);
+      if (res?.success && Array.isArray(res.coupons)) {
+        setDbCoupons(res.coupons.filter((c) => c.active !== false));
+      }
     });
   }, []);
 
@@ -127,20 +129,14 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', autoOpenCart 
   const deliveryFee = cartItems.length > 0 ? Number(restaurantInfo.deliveryFee ?? 40) : 0;
   const tax = Math.round(cartSubtotal * 0.05);
   const cleanCoupon = couponCode.trim().toUpperCase();
-  const matchedDbCoupon = dbCoupons.find((c) => String(c.code || '').toUpperCase() === cleanCoupon);
-  const manualDiscount = !couponApplied
+  const matchedDbCoupon = dbCoupons.find((c) => c.active !== false && String(c.code || '').toUpperCase() === cleanCoupon);
+  const manualDiscount = !couponApplied || !matchedDbCoupon
     ? 0
-    : matchedDbCoupon
-      ? cartSubtotal >= Number(matchedDbCoupon.min_order || 0)
-        ? matchedDbCoupon.discount_type === 'percent'
-          ? Math.min(Number(matchedDbCoupon.max_discount || 9999), Math.round(cartSubtotal * (Number(matchedDbCoupon.discount_value || 0) / 100)))
-          : Math.min(cartSubtotal, Number(matchedDbCoupon.discount_value || 0))
-        : 0
-      : cleanCoupon === 'VRIDE20' && cartSubtotal >= 199
-        ? Math.min(100, Math.round(cartSubtotal * 0.2))
-        : cleanCoupon === 'FIRST50' && cartSubtotal >= 150
-          ? 50
-          : 0;
+    : cartSubtotal >= Number(matchedDbCoupon.min_order || 0)
+      ? matchedDbCoupon.discount_type === 'percent'
+        ? Math.min(Number(matchedDbCoupon.max_discount || 9999), Math.round(cartSubtotal * (Number(matchedDbCoupon.discount_value || 0) / 100)))
+        : Math.min(cartSubtotal, Number(matchedDbCoupon.discount_value || 0))
+      : 0;
   const activeVendorOffer = vendorOffers
     .filter((o) => o.active !== false && cartSubtotal >= Number(o.min_order ?? o.minOrder ?? 0))
     .sort((a, b) => Number(b.discount_percent ?? b.discountPercent ?? 0) - Number(a.discount_percent ?? a.discountPercent ?? 0))[0];
@@ -158,7 +154,7 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', autoOpenCart 
       setCouponApplied(false);
       return;
     }
-    const found = dbCoupons.find((c) => String(c.code || '').toUpperCase() === code);
+    const found = dbCoupons.find((c) => c.active !== false && String(c.code || '').toUpperCase() === code);
     if (found) {
       const minOrd = Number(found.min_order || 0);
       if (cartSubtotal < minOrd) {
@@ -169,26 +165,8 @@ export const RestaurantDetail = ({ restaurantId = 'rest_paradise', autoOpenCart 
       setCouponApplied(true);
       return;
     }
-    if (code === 'VRIDE20') {
-      if (cartSubtotal < 199) {
-        setCouponApplied(false);
-        setCouponError('VRIDE20 requires minimum ₹199 order.');
-        return;
-      }
-      setCouponApplied(true);
-      return;
-    }
-    if (code === 'FIRST50') {
-      if (cartSubtotal < 150) {
-        setCouponApplied(false);
-        setCouponError('FIRST50 requires minimum ₹150 order.');
-        return;
-      }
-      setCouponApplied(true);
-      return;
-    }
     setCouponApplied(false);
-    setCouponError('Invalid coupon code.');
+    setCouponError('Invalid or expired coupon code.');
   };
 
   const handlePlaceOrder = () => {

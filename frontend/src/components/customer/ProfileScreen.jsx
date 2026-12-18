@@ -34,6 +34,15 @@ export const ProfileScreen = ({ onNavigate }) => {
   const [editError, setEditError] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   const [language, setLanguage] = useState(() => localStorage.getItem('vride_pref_lang') || 'English');
+  const [liveCoupons, setLiveCoupons] = useState([]);
+
+  useEffect(() => {
+    apiRequest('/cms/coupons').then((res) => {
+      if (res?.success && Array.isArray(res.coupons)) {
+        setLiveCoupons(res.coupons.filter((c) => c.active !== false));
+      }
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     const uid = currentUser?.id || 'usr_srilatha';
@@ -549,14 +558,26 @@ export const ProfileScreen = ({ onNavigate }) => {
                   <span className="font-black">V RIDE Coins</span>
                   <span className="text-base font-black text-black">250 Coins</span>
                 </div>
-                <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200">
-                  <span className="font-black block">VRIDE20</span>
-                  <span className="text-[11px] text-gray-500">20% OFF on Food Orders</span>
-                </div>
-                <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200">
-                  <span className="font-black block">FIRST50</span>
-                  <span className="text-[11px] text-gray-500">Flat ₹50 OFF on Bike & Auto Rides</span>
-                </div>
+                {liveCoupons.length === 0 ? (
+                  <div className="p-4 rounded-2xl bg-gray-50 border border-dashed border-gray-200 text-center text-gray-500 font-semibold">
+                    No active promo coupons right now.
+                  </div>
+                ) : (
+                  liveCoupons.map((c) => (
+                    <div key={c.id || c.code} className="p-3 rounded-2xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-black block">{c.code}</span>
+                        <span className="text-[11px] text-gray-500">
+                          {c.title || (c.discount_type === 'flat' ? `Flat ₹${c.discount_value} OFF` : `${c.discount_value}% OFF`)}
+                          {Number(c.min_order) > 0 ? ` · Min ₹${c.min_order}` : ''}
+                        </span>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-black shrink-0">
+                        Active
+                      </span>
+                    </div>
+                  ))
+                )}
               </div>
             )}
 

@@ -25,6 +25,8 @@ export const PartnerBannerCarousel = ({ banners = [] }) => {
 
   if (!Array.isArray(banners) || banners.length === 0) return null;
 
+  const hasAnyImage = banners.some((b) => isBannerImageUrl(b?.image));
+
   const handleTouchStart = (e) => {
     setPaused(true);
     touchStartX.current = e.touches?.[0]?.clientX ?? null;
@@ -57,29 +59,29 @@ export const PartnerBannerCarousel = ({ banners = [] }) => {
     >
       <div className="overflow-hidden rounded-2xl">
         <div
-          className="flex transition-transform duration-500 ease-out"
+          className="flex items-stretch transition-transform duration-500 ease-out"
           style={{ transform: `translateX(-${activeIdx * 100}%)` }}
         >
           {banners.map((b) => {
             const hasImg = isBannerImageUrl(b.image);
             return (
-              <div key={b.id} className="w-full shrink-0">
+              <div key={b.id} className="w-full shrink-0 flex">
                 {hasImg ? (
-                  <div className="relative w-full rounded-2xl overflow-hidden border border-gray-200 shadow-xs bg-gray-100 h-40 sm:h-44">
+                  <div className="relative w-full rounded-2xl overflow-hidden border border-gray-200 shadow-xs bg-gray-100 h-36 sm:h-40">
                     <img
                       src={b.image}
                       alt={b.title}
                       className="w-full h-full object-cover object-center"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
                     <div className="absolute inset-x-0 bottom-0 p-3.5 flex items-end justify-between gap-2">
                       <div className="min-w-0">
                         <span className="inline-block px-2 py-0.5 rounded-full bg-[#FFD000] text-[#10151F] text-[9px] font-black uppercase tracking-wider mb-1">
                           Announcement
                         </span>
-                        <h3 className="font-black text-sm text-white leading-tight truncate">{b.title}</h3>
+                        <h3 className="font-black text-sm text-white leading-snug line-clamp-2">{b.title}</h3>
                         {b.subtitle && (
-                          <p className="text-[11px] text-gray-200 mt-0.5 line-clamp-1">{b.subtitle}</p>
+                          <p className="text-[11px] text-gray-200 mt-0.5 leading-snug line-clamp-2">{b.subtitle}</p>
                         )}
                       </div>
                       {b.code && (
@@ -90,14 +92,18 @@ export const PartnerBannerCarousel = ({ banners = [] }) => {
                     </div>
                   </div>
                 ) : (
-                  <div className="w-full rounded-2xl bg-white border border-amber-200 p-4 shadow-xs flex items-center justify-between gap-3 h-24">
+                  <div
+                    className={`w-full rounded-2xl bg-gradient-to-br from-amber-50/90 via-white to-yellow-50/70 border border-amber-200 p-4 shadow-xs flex items-center justify-between gap-3 ${
+                      hasAnyImage ? 'h-36 sm:h-40' : 'min-h-[96px]'
+                    }`}
+                  >
                     <div className="min-w-0 border-l-4 border-[#FFD000] pl-3">
-                      <span className="text-[9px] font-black uppercase tracking-wider text-amber-700 block">
+                      <span className="text-[9px] font-black uppercase tracking-wider text-amber-700 block mb-0.5">
                         V RIDE Update
                       </span>
-                      <h3 className="font-black text-sm text-gray-900 leading-snug truncate">{b.title}</h3>
+                      <h3 className="font-black text-sm text-gray-900 leading-snug line-clamp-2">{b.title}</h3>
                       {b.subtitle && (
-                        <p className="text-[11px] text-gray-600 mt-0.5 leading-snug line-clamp-1">{b.subtitle}</p>
+                        <p className="text-[11px] text-gray-600 mt-1 leading-snug line-clamp-2">{b.subtitle}</p>
                       )}
                     </div>
                     {b.code && (

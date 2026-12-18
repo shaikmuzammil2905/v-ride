@@ -10,11 +10,19 @@ const allowedSocketOrigins = (process.env.CORS_ORIGINS || '')
   .map((s) => s.trim())
   .filter(Boolean);
 
+const MOBILE_CAPACITOR_ORIGINS = [
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+  'ionic://localhost'
+];
+
 export function initSocket(httpServer) {
   ioInstance = new Server(httpServer, {
     cors: {
       origin: (origin, callback) => {
         if (!origin) return callback(null, true);
+        if (MOBILE_CAPACITOR_ORIGINS.includes(origin)) return callback(null, true);
         if (allowedSocketOrigins.length > 0) {
           return callback(null, allowedSocketOrigins.includes(origin));
         }

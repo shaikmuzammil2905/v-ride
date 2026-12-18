@@ -93,23 +93,23 @@ export const PartnerLoginPage = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#051225] sm:bg-slate-100 flex items-center justify-center sm:p-4 overflow-x-hidden">
-      <div className="relative w-full sm:max-w-[400px] min-h-screen sm:min-h-0 bg-[#051225] text-white sm:rounded-[32px] sm:shadow-2xl overflow-hidden flex flex-col justify-between">
-        {/* Top Partner Portal Illustration Header */}
-        <div className="relative bg-[#051225] overflow-hidden">
+    <div className="min-h-[100dvh] bg-[#051225] sm:bg-slate-100 flex items-center justify-center sm:p-4 overflow-x-hidden">
+      <div className="relative w-full sm:max-w-[400px] min-h-[100dvh] sm:min-h-0 bg-[#051225] text-white sm:rounded-[32px] sm:shadow-2xl overflow-hidden flex flex-col justify-between">
+        {/* Top Partner Portal Illustration Header (pt-10 clears Android status bar/notifications) */}
+        <div className="relative bg-[#051225] pt-10 overflow-hidden shrink-0">
           <img
             src="/images/partner-login-header.jpg"
             alt="V RIDE Partner Portal - Rider Partners & Restaurant Owners"
-            className="w-full h-auto block select-none"
+            className="w-full h-auto max-h-44 sm:max-h-48 object-contain object-center block select-none"
           />
-          <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[#051225] to-transparent pointer-events-none" />
+          <div className="absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-[#051225] to-transparent pointer-events-none" />
         </div>
 
         {/* Main Partner Login Body */}
-        <div className="relative z-10 flex-1 px-6 pt-1 pb-6 flex flex-col justify-between">
-          <div className="space-y-4">
+        <div className="relative z-10 flex-1 px-5 pt-1 pb-6 flex flex-col justify-center">
+          <div className="space-y-2.5">
             {/* Title */}
-            <h1 className="text-2xl font-black text-center text-white tracking-tight">
+            <h1 className="text-xl font-black text-center text-white tracking-tight">
               {isVendor ? 'Restaurant Owner Login' : 'Rider Partner Login'}
             </h1>
 
@@ -239,18 +239,18 @@ export const PartnerLoginPage = () => {
             <button
               type="button"
               onClick={() => { setMode('register'); setError(''); }}
-              className="w-full py-3 rounded-full border-2 border-[#FFD000] bg-[#0B1D36]/80 hover:bg-[#FFD000]/15 text-white font-black text-xs flex items-center justify-center gap-2 transition cursor-pointer"
+              className="w-full py-2.5 rounded-full border-2 border-[#FFD000] bg-[#0B1D36]/80 hover:bg-[#FFD000]/15 text-white font-black text-xs flex items-center justify-center gap-2 transition cursor-pointer"
             >
               <UserPlus className="w-4 h-4 text-[#FFD000]" />
               <span>Register / Onboard</span>
             </button>
 
             {/* Track Existing Application Status */}
-            <div className="flex justify-center pt-0.5 pb-2">
+            <div className="flex justify-center pt-0.5 pb-1">
               <button
                 type="button"
                 onClick={() => { setMode('track'); setError(''); }}
-                className="px-5 py-2.5 rounded-full border border-white/20 bg-[#0B1D36]/60 hover:bg-white/10 text-slate-200 text-xs font-semibold inline-flex items-center gap-2 transition cursor-pointer"
+                className="px-4 py-2 rounded-full border border-white/20 bg-[#0B1D36]/60 hover:bg-white/10 text-slate-200 text-[11px] font-semibold inline-flex items-center gap-2 transition cursor-pointer"
               >
                 <Search className="w-3.5 h-3.5 text-[#FFD000]" />
                 <span>Track Existing Application Status</span>

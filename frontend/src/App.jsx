@@ -9,6 +9,7 @@ import ApplicationStatusScreen from './components/auth/ApplicationStatusScreen';
 import LoginSelectionScreen from './components/auth/LoginSelectionScreen';
 import { AuthLayoutShell, ResetPasswordPage, getDashboardPathForRole } from './components/auth/AuthShared';
 import { initCapacitorBridge } from './utils/capacitorBridge';
+import { initSoundUnlock } from './utils/soundAlerts';
 
 const CustomerApp = lazy(() => import('./components/customer/CustomerApp'));
 const RiderPanel = lazy(() => import('./components/rider/RiderPanel'));
@@ -138,6 +139,7 @@ export const App = () => {
   }, [location.pathname]);
 
   useEffect(() => {
+    initSoundUnlock();
     let cleanup = () => {};
     initCapacitorBridge({
       navigate,

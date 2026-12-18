@@ -19,6 +19,7 @@ import {
 import { apiRequest, openRazorpayCheckout, reverseGeocodeCoords, uploadMediaToS3 } from '../../services/api';
 import { getSocket, joinSocketRoom } from '../../services/socket';
 import { useApp } from '../../context/AppContext';
+import { playNotificationChime } from '../../utils/soundAlerts';
 import { validateLocationAgainstBoundary, formatBoundarySummary, doesRestaurantMatchSelectedLocation } from '../../utils/boundaryHelper';
 
 export const RiderPanel = ({ onLogout }) => {
@@ -163,6 +164,33 @@ export const RiderPanel = ({ onLogout }) => {
   useEffect(() => { riderCityRef.current = rider.city; }, [rider.city]);
   const riderCommRateRef = useRef(0.1);
 
+  useEffect(() => {
+    if (!rider?.isOnline || availableJobs.length === 0) return undefined;
+    playNotificationChime('rider_request');
+    const timer = setInterval(() => {
+      playNotificationChime('rider_request');
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [rider?.isOnline, availableJobs.length]);
+
+  useEffect(() => {
+    const onHwBack = (e) => {
+      if (menuOpen) {
+        e.preventDefault();
+        setMenuOpen(false);
+      } else if (workflowMode) {
+        e.preventDefault();
+        setWorkflowMode(false);
+        setActiveTab('home');
+      } else if (activeTab !== 'home') {
+        e.preventDefault();
+        setActiveTab('home');
+      }
+    };
+    window.addEventListener('vride:hardware-back', onHwBack);
+    return () => window.removeEventListener('vride:hardware-back', onHwBack);
+  }, [menuOpen, workflowMode, activeTab]);
+
   const normalizeAvailableJob = (raw, commRateOverride = null) => {
     const jobType = raw.jobType || raw.job_type || 'ride';
     const fare = Number(raw.fare ?? raw.delivery_fee ?? raw.total ?? 95);
@@ -269,11 +297,14 @@ export const RiderPanel = ({ onLogout }) => {
           setHighDemandAreas(d.highDemandAreas.filter((a) => a && a.name));
         }
         if (Array.isArray(d.availableJobs)) {
-          setAvailableJobs(
-            d.availableJobs
-              .map(normalizeAvailableJob)
-              .filter((j) => !rejectedJobIds.includes(j.id))
-          );
+          const nextJobs = d.availableJobs
+            .map(normalizeAvailableJob)
+            .filter((j) => !rejectedJobIds.includes(j.id));
+          setAvailableJobs(nextJobs);
+          if (d.rider?.isOnline !== false && nextJobs.length > 0 && !d.assignedJob) {
+            setActiveJob((prev) => prev || nextJobs[0]);
+            setWorkflowMode((prev) => prev || 'incoming');
+          }
         }
         if (d.paymentQrUrl !== undefined) {
           setPaymentQrUrl(d.paymentQrUrl || '');
@@ -1155,7 +1186,7 @@ export const RiderPanel = ({ onLogout }) => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F6F8] text-gray-900 flex flex-col select-none">
+    <div className="h-[100dvh] overflow-hidden bg-[#F5F6F8] text-gray-900 flex flex-col select-none">
       {toast && (
         <div className="fixed top-16 right-4 z-50 bg-[#10151F] text-[#FFD000] px-4 py-2.5 rounded-2xl shadow-xl text-xs font-black border border-[#FFD000]/40">
           {toast}
@@ -1164,35 +1195,22 @@ export const RiderPanel = ({ onLogout }) => {
 
       {/* FIXED COMMON HEADER */}
       <PartnerHeader
-        roleLabel="RIDER PARTNER"
-        userName={`${rider.name} · ${rider.vehicleType}`}
+        roleLabel="RIDER"
+        userName=""
+        statusDot={rider.isOnline ? 'online' : 'offline'}
         notifications={notifications}
         onMarkAllRead={() => setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))}
         onToggleMenu={() => setMenuOpen((prev) => !prev)}
         onLogout={onLogout}
-        rightSlot={
-          <button
-            type="button"
-            onClick={handleToggleDuty}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black transition cursor-pointer ${rider.isOnline
-              ? 'bg-emerald-500 text-black shadow-xs'
-              : 'bg-gray-700 text-gray-200 hover:bg-gray-600'
-              }`}
-            title="Toggle On Duty / Off Duty"
-          >
-            <span className={`w-2 h-2 rounded-full ${rider.isOnline ? 'bg-black animate-pulse' : 'bg-gray-400'}`} />
-            <span>{rider.isOnline ? 'ON DUTY' : 'OFF DUTY'}</span>
-          </button>
-        }
       />
 
-      <div className="flex-1 flex flex-col md:flex-row">
+      <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
         {/* Mobile Slide-Out Menu Drawer */}
         {menuOpen && (
           <div className="fixed inset-0 z-50 flex md:hidden" onClick={() => setMenuOpen(false)}>
             <div className="fixed inset-0 bg-black/50 backdrop-blur-[1px]" />
             <aside
-              className="relative z-10 w-64 max-w-[80vw] bg-[#10151F] text-white flex flex-col p-4 space-y-2 shadow-2xl h-full"
+              className="relative z-10 w-64 max-w-[80vw] bg-[#10151F] text-white flex flex-col px-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] space-y-2 shadow-2xl h-full"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between pb-3 border-b border-white/10">
@@ -1281,7 +1299,7 @@ export const RiderPanel = ({ onLogout }) => {
         </aside>
 
         {/* Main Content */}
-        <main className="flex-1 max-w-4xl w-full mx-auto pb-24 md:pb-8">
+        <main className="flex-1 max-w-4xl w-full mx-auto overflow-y-auto pb-24 md:pb-8">
           {/* Compact Ongoing Ride Banner when minimized to Home / other tabs */}
           {isRideMinimized && activeJob && (workflowMode === 'ride_progress' || workflowMode === 'food_delivery') && (
             <div className="px-4 pt-3">
@@ -2777,7 +2795,7 @@ export const RiderPanel = ({ onLogout }) => {
       </div>
 
       {/* MOBILE BOTTOM NAVIGATION (FIXED) */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-[#10151F] border-t border-white/10 px-3 py-1.5 flex items-center justify-around z-40">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-[#10151F] border-t border-white/10 px-3 pt-1.5 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] flex items-center justify-around z-40">
         {navTabs.map((t) => {
           const Icon = t.icon;
           const active = activeTab === t.id && !workflowMode;

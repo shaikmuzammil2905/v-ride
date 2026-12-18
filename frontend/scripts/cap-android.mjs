@@ -72,9 +72,42 @@ if (fs.existsSync(manifestPath)) {
       '<application',
       `${missingTags.join('\n')}\n\n    <application`
     );
-    fs.writeFileSync(manifestPath, manifest, 'utf8');
     console.log(`[cap-android] Added ${missingTags.length} permissions to ${path.relative(rootDir, manifestPath)}`);
   }
+
+  // Ensure Android 11+ <queries> for UPI apps (GPay/PhonePe/Paytm), Google Maps, and Dialer
+  if (!manifest.includes('<queries>')) {
+    const queriesBlock = `    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="upi" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="tez" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="phonepe" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="paytmmp" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+            <data android:scheme="tel" />
+        </intent>
+    </queries>\n\n    <application`;
+    manifest = manifest.replace('<application', queriesBlock);
+    console.log(`[cap-android] Added UPI/Maps/Dialer <queries> to ${path.relative(rootDir, manifestPath)}`);
+  }
+
+  fs.writeFileSync(manifestPath, manifest, 'utf8');
 }
 
 console.log(`[cap-android] Done! Open android-${target} in Android Studio to build APK/AAB.`);

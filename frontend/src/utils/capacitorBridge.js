@@ -13,6 +13,7 @@ export async function initCapacitorBridge({ navigate, getPathname, appMode = 'we
 
   try {
     const { StatusBar, Style } = await import('@capacitor/status-bar');
+    await StatusBar.setOverlaysWebView({ overlay: false });
     await StatusBar.setStyle({ style: Style.Dark });
     await StatusBar.setBackgroundColor({ color: '#10151F' });
   } catch {
@@ -27,6 +28,12 @@ export async function initCapacitorBridge({ navigate, getPathname, appMode = 'we
         : ['/', '/customer', '/login/customer', '/login'];
 
     const listener = await App.addListener('backButton', ({ canGoBack }) => {
+      const backEvent = new CustomEvent('vride:hardware-back', { cancelable: true });
+      window.dispatchEvent(backEvent);
+      if (backEvent.defaultPrevented) {
+        return;
+      }
+
       const currentPath = getPathname();
       const isRoot = rootPaths.includes(currentPath);
       if (!isRoot && canGoBack) {

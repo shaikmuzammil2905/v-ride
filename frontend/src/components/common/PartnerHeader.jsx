@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Bell, Menu, LogOut, CheckCheck, X, ArrowLeft, ChevronRight, Settings } from 'lucide-react';
+import { Bell, Menu, LogOut, CheckCheck, X, ArrowLeft, ChevronRight, Settings, Volume2, VolumeX } from 'lucide-react';
 import { apiRequest } from '../../services/api';
+import { isSoundEnabled, setSoundEnabled, playNotificationChime } from '../../utils/soundAlerts';
 import NotificationTicketDetails, { NotificationMetaSummary } from './NotificationTicketDetails';
 import NotificationPreferencesPanel from './NotificationPreferencesPanel';
 
@@ -8,8 +9,9 @@ import NotificationPreferencesPanel from './NotificationPreferencesPanel';
  * Unified V RIDE Partner Header shared across Rider, Vendor, and Admin panels.
  */
 export const PartnerHeader = ({
-  roleLabel = 'RIDER PARTNER',
-  userName = 'Raju Kumar',
+  roleLabel = 'RIDER',
+  userName = '',
+  statusDot = null,
   rightSlot = null,
   notifications = [],
   onMarkAllRead,
@@ -19,6 +21,7 @@ export const PartnerHeader = ({
   const [showNotif, setShowNotif] = useState(false);
   const [selectedNotif, setSelectedNotif] = useState(null);
   const [showPrefs, setShowPrefs] = useState(false);
+  const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
   const [filterTab, setFilterTab] = useState('all'); // 'all' | 'unread' | 'read'
   const [localReadIds, setLocalReadIds] = useState(() => new Set());
   const isNotifRead = (n) => Boolean(n.read || n.is_read || localReadIds.has(n.id));
@@ -32,8 +35,8 @@ export const PartnerHeader = ({
 
   return (
     <>
-      <header className="bg-[#10151F] text-white px-3.5 sm:px-5 py-2.5 border-b border-white/10 flex items-center justify-between gap-3 sticky top-0 z-30 min-h-[60px] shadow-md">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+      <header className="bg-[#10151F] text-white px-3.5 sm:px-5 pt-[calc(0.625rem+env(safe-area-inset-top,0px))] pb-2.5 border-b border-white/10 flex items-center justify-between gap-3 sticky top-0 z-30 min-h-[60px] shadow-md">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1 overflow-hidden">
           {onToggleMenu && (
             <button
               type="button"
@@ -44,24 +47,51 @@ export const PartnerHeader = ({
               <Menu className="w-5 h-5" />
             </button>
           )}
-          <div className="w-9 h-9 rounded-xl bg-[#FFD000] text-[#10151F] flex items-center justify-center font-black text-base shrink-0 shadow-sm">
+          <div className="relative w-9 h-9 rounded-xl bg-[#FFD000] text-[#10151F] flex items-center justify-center font-black text-base shrink-0 shadow-sm">
             V
+            {statusDot && (
+              <span
+                className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[#10151F] ${statusDot === 'online' ? 'bg-emerald-400' : 'bg-gray-400'}`}
+                title={statusDot === 'online' ? 'On Duty' : 'Off Duty'}
+              />
+            )}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="font-black text-sm tracking-wide text-white leading-none whitespace-nowrap">V RIDE</span>
-              <span className="text-[9px] font-black uppercase tracking-wider bg-[#FFD000]/15 text-[#FFD000] border border-[#FFD000]/30 px-2 py-0.5 rounded-md whitespace-nowrap">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-black text-base tracking-wide text-white leading-none whitespace-nowrap">V RIDE</span>
+              <span className="text-[10px] font-black uppercase tracking-wider bg-gradient-to-r from-[#FFD000] to-amber-300 text-[#10151F] px-2.5 py-0.5 rounded-full truncate shadow-xs">
                 {roleLabel}
               </span>
             </div>
-            <span className="text-[11px] text-gray-300 font-semibold truncate block mt-0.5 leading-tight">
-              {userName}
-            </span>
+            {userName && (
+              <span className="text-[11px] text-gray-300 font-semibold truncate block mt-0.5 leading-tight">
+                {userName}
+              </span>
+            )}
           </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
           {rightSlot}
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !soundOn;
+              setSoundOn(next);
+              setSoundEnabled(next);
+              if (next) playNotificationChime('customer_update');
+            }}
+            className={`w-9 h-9 rounded-xl border flex items-center justify-center transition active:scale-95 cursor-pointer ${
+              soundOn
+                ? 'bg-white/10 hover:bg-white/15 border-white/10 text-[#FFD000]'
+                : 'bg-white/5 hover:bg-white/10 border-white/10 text-gray-400'
+            }`}
+            title={soundOn ? 'Notification Sound: ON' : 'Notification Sound: MUTED'}
+            aria-label={soundOn ? 'Mute notification sounds' : 'Enable notification sounds'}
+          >
+            {soundOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+          </button>
 
           <div className="relative">
             <button

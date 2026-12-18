@@ -8,12 +8,26 @@ import { apiRequest } from '../../services/api';
 import { doesRestaurantMatchSelectedLocation, formatActiveRegionLabel, validateLocationAgainstBoundary } from '../../utils/boundaryHelper';
 import DrawerMenu from '../common/DrawerMenu';
 import LocationPickerModal from '../common/LocationPickerModal';
+import PartnerBannerCarousel from '../common/PartnerBannerCarousel';
 
 export const CustomerHome = ({ onNavigate, onSelectRestaurant, onRebookRide }) => {
   const { currentUser, selectedLocation, selectedAddress, selectedCoords, activeRide, setActiveRide, activeFoodOrder, activeBoundary, notifications, setNotifications, t } = useApp();
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [popularRestaurants, setPopularRestaurants] = useState([]);
   const [recentRide, setRecentRide] = useState(null);
+  const [customerBanners, setCustomerBanners] = useState([]);
+
+  useEffect(() => {
+    apiRequest('/cms/banners').then((res) => {
+      const list = Array.isArray(res?.banners) ? res.banners : [];
+      const activeCustomerBanners = list.filter((b) => {
+        if (b?.active === false) return false;
+        const s = String(b?.service || '').toLowerCase();
+        return ['food', 'ride', 'rides', 'parcel', 'parcels', 'customer', 'all'].includes(s);
+      });
+      setCustomerBanners(activeCustomerBanners);
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     apiRequest('/food/restaurants').then((res) => {
@@ -68,7 +82,7 @@ export const CustomerHome = ({ onNavigate, onSelectRestaurant, onRebookRide }) =
   return (
     <div className="flex flex-col bg-white pb-2 text-gray-900 select-none">
       {/* 1. TOP HEADER BAR (#11151C) - EXACT MATCH TO image copy 41.png */}
-      <header className="sticky top-0 z-30 bg-[#11151C] px-4 py-3 md:px-6">
+      <header className="sticky top-0 z-30 bg-[#11151C] px-4 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-3 md:px-6">
         <div className="mx-auto flex max-w-6xl items-center justify-between">
           <button
             type="button"
@@ -354,6 +368,13 @@ export const CustomerHome = ({ onNavigate, onSelectRestaurant, onRebookRide }) =
               <span>Rebook</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {/* 6B. ADMIN PROMOTIONAL BANNERS FOR CUSTOMERS */}
+      {customerBanners.length > 0 && (
+        <div className="px-3 pt-2">
+          <PartnerBannerCarousel banners={customerBanners} />
         </div>
       )}
 

@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { DEFAULT_HYDERABAD_DATA, apiRequest, authApiRequest } from '../services/api';
 import { getSocket, joinSocketRoom } from '../services/socket';
 import { translate } from '../utils/i18n';
+import { playNotificationChime } from '../utils/soundAlerts';
 
 const AppContext = createContext();
 
@@ -272,6 +273,7 @@ export const AppProvider = ({ children }) => {
       if (!notif?.id) return;
       setNotifications((prev) => {
         if (prev.some((n) => n.id === notif.id)) return prev;
+        playNotificationChime('customer_update');
         return [{
           id: notif.id,
           title: notif.title,

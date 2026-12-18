@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Home, Bike, UtensilsCrossed, Package, User
 } from 'lucide-react';
@@ -28,6 +28,17 @@ export const CustomerApp = () => {
   const [selectedRestaurantId, setSelectedRestaurantId] = useState('rest_paradise');
   const [openCartOnEnter, setOpenCartOnEnter] = useState(false);
   const [rebookRoute, setRebookRoute] = useState(null);
+
+  useEffect(() => {
+    const onHwBack = (e) => {
+      if (currentScreen !== 'home') {
+        e.preventDefault();
+        setCurrentScreen(currentScreen === 'restaurant' ? 'food' : 'home');
+      }
+    };
+    window.addEventListener('vride:hardware-back', onHwBack);
+    return () => window.removeEventListener('vride:hardware-back', onHwBack);
+  }, [currentScreen]);
 
   // Bottom Navigation tabs strictly per instructions:
   // 1. Home
@@ -188,17 +199,17 @@ export const CustomerApp = () => {
       )}
 
       {/* Standalone Native Mobile Container */}
-      <div className={`w-full min-h-screen min-h-[100dvh] bg-[#f8f9fa] flex flex-col items-center justify-start relative overflow-x-hidden ${!locationConfirmed ? 'pointer-events-none select-none' : ''}`}>
-        <div className="w-full max-w-md min-h-screen min-h-[100dvh] bg-white flex flex-col relative shadow-md">
+      <div className={`w-full h-[100dvh] bg-[#f8f9fa] flex flex-col items-center justify-start relative overflow-hidden ${!locationConfirmed ? 'pointer-events-none select-none' : ''}`}>
+        <div className="w-full max-w-md h-[100dvh] bg-white flex flex-col relative shadow-md overflow-hidden">
           {/* Scrollable Screen Content with bottom clearance for fixed navigation */}
-          <main className="flex-1 overflow-y-auto no-scrollbar relative pb-20">
+          <main className="flex-1 overflow-y-auto no-scrollbar relative pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))]">
             {renderScreen()}
           </main>
 
           {/* PERMANENTLY FIXED BOTTOM NAVIGATION BAR */}
           <nav
             aria-label="Bottom Navigation"
-            className="bottom-navigation max-w-md mx-auto bg-[#0a0d14]/95 backdrop-blur-xl border-t border-white/10 px-3 py-1.5 flex items-center justify-around shadow-[0_-8px_24px_rgba(0,0,0,0.4)]"
+            className="bottom-navigation max-w-md mx-auto bg-[#0a0d14]/95 backdrop-blur-xl border-t border-white/10 px-3 pt-1.5 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] flex items-center justify-around shadow-[0_-8px_24px_rgba(0,0,0,0.4)]"
           >
             {bottomTabs.map(tab => {
               const Icon = tab.icon;

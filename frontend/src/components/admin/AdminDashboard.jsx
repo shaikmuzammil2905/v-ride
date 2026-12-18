@@ -194,11 +194,15 @@ export const AdminDashboard = ({ onLogout }) => {
   const [pricingRules, setPricingRules] = useState([]);
   const [newPricingRule, setNewPricingRule] = useState({ service: 'bike', name: '', base_fare: 25, per_km_rate: 10, min_fare: 30, surge_multiplier: 1.0, commission_percent: 15 });
   const [editingRuleId, setEditingRuleId] = useState(null);
+  const [marketingTab, setMarketingTab] = useState('banners');
+  const [bannerAudienceFilter, setBannerAudienceFilter] = useState('all');
+  const [showBannerModal, setShowBannerModal] = useState(false);
+  const [showCouponModal, setShowCouponModal] = useState(false);
   const [broadcastForm, setBroadcastForm] = useState({
     title: '',
     message: '',
     targetRole: 'all',
-    channels: ['in_app', 'push', 'whatsapp', 'sms', 'email']
+    channels: ['in_app']
   });
 
   // Generic Add/Edit Modal
@@ -1064,7 +1068,7 @@ export const AdminDashboard = ({ onLogout }) => {
     { id: 'finance', label: 'Finance', icon: Wallet },
     { id: 'reports', label: 'Reports', icon: FileBarChart },
     { id: 'support', label: 'Support', icon: MessageSquare },
-    { id: 'campaigns', label: 'Banners, Coupons & Push', icon: Bell },
+    { id: 'campaigns', label: 'Banners & Marketing', icon: Bell },
     { id: 'admin_roles', label: 'Admin & Roles', icon: ShieldCheck },
     { id: 'boundaries', label: 'Set Boundaries', icon: Globe },
     { id: 'settings', label: 'Settings', icon: Settings },
@@ -6477,58 +6481,62 @@ export const AdminDashboard = ({ onLogout }) => {
             </div>
           )}
 
-          {/* 11B. BANNERS, COUPONS & PUSH BROADCAST */}
+          {/* 11B. BANNERS, COUPONS & IN-APP ANNOUNCEMENTS */}
           {activeNav === 'campaigns' && (
             <div className="space-y-5">
-              {/* Push Broadcast */}
+              {/* Segregated 3-Tab Switcher */}
+              <div className="bg-white p-2 rounded-2xl border border-gray-200 flex flex-wrap items-center gap-2">
+                {[
+                  { id: 'banners', label: `📢 Banners (${banners.length})` },
+                  { id: 'coupons', label: `🎟️ Promo Coupons (${coupons.length})` },
+                  { id: 'announcements', label: '🔔 In-App Announcements' }
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setMarketingTab(tab.id)}
+                    className={`px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+                      marketingTab === tab.id
+                        ? 'bg-[#FFD000] text-black shadow-sm'
+                        : 'bg-gray-50 text-gray-600 hover:bg-gray-100'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* TAB 3: In-App Bell Announcements */}
+              {marketingTab === 'announcements' && (
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!broadcastForm.title.trim() || !broadcastForm.message.trim()) return;
+                  const payload = { ...broadcastForm, channels: ['in_app'] };
                   const res = await strictApiRequest('/admin/broadcast', {
                     method: 'POST',
-                    body: JSON.stringify(broadcastForm)
+                    body: JSON.stringify(payload)
                   });
                   if (!res?.success) {
-                    showToast(res?.message || 'Broadcast failed');
+                    showToast(res?.message || 'Announcement failed');
                     return;
                   }
-                  addAudit('Sent Push Broadcast', 'Campaigns', broadcastForm.title);
-                  setBroadcastForm({ title: '', message: '', targetRole: 'all', channels: ['in_app', 'push', 'whatsapp', 'sms', 'email'] });
-                  showToast('Announcement sent across selected channels!');
+                  addAudit('Sent In-App Announcement', 'Campaigns', broadcastForm.title);
+                  setBroadcastForm({ title: '', message: '', targetRole: 'all', channels: ['in_app'] });
+                  showToast('In-app announcement sent to Bell tray!');
                 }}
                 className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3 text-xs"
               >
                 <div className="flex items-center justify-between flex-wrap gap-2">
-                  <h2 className="font-black text-sm">Admin Announcements &amp; Multi-Channel Broadcast</h2>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {[
-                      { id: 'push', label: 'Push' },
-                      { id: 'whatsapp', label: 'WhatsApp' },
-                      { id: 'sms', label: 'SMS' },
-                      { id: 'email', label: 'Email' }
-                    ].map((ch) => {
-                      const active = (broadcastForm.channels || []).includes(ch.id);
-                      return (
-                        <button
-                          key={ch.id}
-                          type="button"
-                          onClick={() =>
-                            setBroadcastForm((p) => {
-                              const curr = p.channels || ['in_app'];
-                              const next = curr.includes(ch.id) ? curr.filter((x) => x !== ch.id) : [...curr, ch.id];
-                              return { ...p, channels: next.includes('in_app') ? next : ['in_app', ...next] };
-                            })
-                          }
-                          className={`px-2.5 py-1 rounded-full text-[10px] font-black border cursor-pointer transition ${
-                            active ? 'bg-[#10151F] text-[#FFD000] border-[#10151F]' : 'bg-gray-100 text-gray-500 border-gray-200'
-                          }`}
-                        >
-                          {active ? `✓ ${ch.label}` : ch.label}
-                        </button>
-                      );
-                    })}
+                  <div>
+                    <h2 className="font-black text-sm">In-App Bell Announcements</h2>
+                    <p className="text-[11px] text-gray-500 font-medium">
+                      Sends an instant alert to the Bell (🔔) notification tray inside the Customer, Rider, or Restaurant app.
+                    </p>
                   </div>
+                  <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black">
+                    In-App Bell Only
+                  </span>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                   <input
@@ -6548,32 +6556,196 @@ export const AdminDashboard = ({ onLogout }) => {
                       { value: 'vendor', label: 'Restaurants Only' }
                     ]}
                   />
-                  <button type="submit" className="py-2.5 px-4 rounded-xl bg-[#FFD000] text-black font-black">
-                    Send Broadcast
+                  <button type="submit" className="py-2.5 px-4 rounded-xl bg-[#FFD000] text-black font-black cursor-pointer">
+                    Send Announcement
                   </button>
                 </div>
                 <textarea
-                  rows={2}
+                  rows={3}
                   required
-                  placeholder="Broadcast message..."
+                  placeholder="Write your in-app announcement message..."
                   value={broadcastForm.message}
                   onChange={(e) => setBroadcastForm((p) => ({ ...p, message: e.target.value }))}
                   className="w-full p-2.5 rounded-xl border font-semibold"
                 />
               </form>
+              )}
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {/* Banners CRUD */}
-                <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3 text-xs">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-black text-sm">Promotional Banners ({banners.length})</h3>
-                    {editingBannerId && (
-                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black">
-                        Editing Banner
-                      </span>
-                    )}
+              {/* TAB 1: Promotional Banners */}
+              {marketingTab === 'banners' && (
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-4 text-xs">
+                  <div className="flex items-center justify-between flex-wrap gap-3">
+                    <div>
+                      <h3 className="font-black text-base text-gray-900">Promotional Banners ({banners.length})</h3>
+                      <p className="text-[11px] text-gray-500 font-medium">
+                        Upload photo banners or text alerts for Customer App, Rider App, or Restaurant App.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingBannerId(null);
+                        const defaultService = bannerAudienceFilter === 'rider' ? 'rider' : bannerAudienceFilter === 'vendor' ? 'vendor' : 'food';
+                        setNewBanner({ title: '', subtitle: '', button_text: 'Order Now', code: '', service: defaultService, image: '' });
+                        setShowBannerModal(true);
+                      }}
+                      className="px-4 py-2.5 rounded-xl bg-[#FFD000] hover:bg-yellow-400 text-black font-black text-xs shadow-xs cursor-pointer"
+                    >
+                      + Add New Banner
+                    </button>
                   </div>
+
+                  {/* Audience Filter Pills */}
+                  <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                    {[
+                      { id: 'all', label: `All (${banners.length})` },
+                      { id: 'customer', label: 'Customer App' },
+                      { id: 'rider', label: 'Rider App' },
+                      { id: 'vendor', label: 'Restaurant App' }
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setBannerAudienceFilter(f.id)}
+                        className={`px-3.5 py-1.5 rounded-full text-[11px] font-black transition cursor-pointer ${
+                          bannerAudienceFilter === f.id
+                            ? 'bg-gray-900 text-[#FFD000]'
+                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {(() => {
+                      const filteredBanners = banners.filter((b) => {
+                        const s = String(b.service || '').toLowerCase();
+                        if (bannerAudienceFilter === 'all') return true;
+                        if (bannerAudienceFilter === 'customer') return ['food', 'ride', 'rides', 'parcel', 'parcels', 'customer', 'all'].includes(s);
+                        if (bannerAudienceFilter === 'rider') return s === 'rider' || s === 'partners';
+                        if (bannerAudienceFilter === 'vendor') return s === 'vendor' || s === 'partners';
+                        return true;
+                      });
+                      if (filteredBanners.length === 0) {
+                        return (
+                          <div className="md:col-span-2 p-8 text-center rounded-2xl border border-dashed border-gray-200 text-gray-500 font-semibold">
+                            No banners for this app yet. Click <strong>+ Add New Banner</strong> to create one.
+                          </div>
+                        );
+                      }
+                      const audienceLabel = (srv) => {
+                        if (srv === 'rider') return 'Rider App';
+                        if (srv === 'vendor') return 'Restaurant App';
+                        if (srv === 'partners') return 'Riders & Restaurants';
+                        if (srv === 'ride' || srv === 'rides') return 'Customer · Rides';
+                        if (srv === 'parcel' || srv === 'parcels') return 'Customer · Parcel';
+                        return 'Customer · Food';
+                      };
+                      return filteredBanners.map((b) => {
+                        const hasPhoto = typeof b.image === 'string' && /^(https?:\/\/|data:image\/|\/)/i.test(b.image.trim());
+                        return (
+                          <div
+                            key={b.id}
+                            className={`rounded-2xl border overflow-hidden flex flex-col justify-between bg-white shadow-xs ${
+                              b.active !== false ? 'border-gray-200' : 'border-gray-200 opacity-70'
+                            }`}
+                          >
+                            {hasPhoto ? (
+                              <div className="relative h-28 bg-gray-100">
+                                <img src={b.image} alt={b.title} className="w-full h-full object-cover" />
+                                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/75 text-[#FFD000] text-[10px] font-black">
+                                  {audienceLabel(b.service)}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="px-3.5 py-2 bg-amber-50 border-b border-amber-100 flex items-center justify-between">
+                                <span className="text-[10px] font-black text-amber-900">{audienceLabel(b.service)}</span>
+                                <span className="text-[10px] font-bold text-amber-700">Text Only (No Photo)</span>
+                              </div>
+                            )}
+                            <div className="p-3.5 space-y-2 flex-1 flex flex-col justify-between">
+                              <div>
+                                <div className="flex items-start justify-between gap-2">
+                                  <h4 className="font-black text-sm text-gray-900 leading-snug">{b.title}</h4>
+                                  {b.code && (
+                                    <span className="px-2 py-0.5 rounded-md bg-gray-100 border border-gray-200 text-[10px] font-black shrink-0">
+                                      {b.code}
+                                    </span>
+                                  )}
+                                </div>
+                                {b.subtitle && (
+                                  <p className="text-[11px] text-gray-500 mt-1 line-clamp-2">{b.subtitle}</p>
+                                )}
+                              </div>
+                              <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-100">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const nextActive = !b.active;
+                                    const res = await strictApiRequest(`/admin/banners/${b.id}`, { method: 'PUT', body: JSON.stringify({ active: nextActive }) });
+                                    if (!res?.success) return showToast(res?.message || 'Failed to update banner');
+                                    setBanners((p) => p.map((x) => (x.id === b.id ? { ...x, active: nextActive } : x)));
+                                  }}
+                                  className={`px-2.5 py-1 rounded-full text-[10px] font-black cursor-pointer ${
+                                    b.active !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-600'
+                                  }`}
+                                >
+                                  {b.active !== false ? '● Active' : 'Paused'}
+                                </button>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingBannerId(b.id);
+                                      setNewBanner({
+                                        title: b.title || '',
+                                        subtitle: b.subtitle || '',
+                                        button_text: b.button_text || 'Order Now',
+                                        code: b.code || '',
+                                        service: b.service || 'food',
+                                        image: b.image || ''
+                                      });
+                                      setShowBannerModal(true);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Edit3 className="w-3 h-3" /> Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      if (!window.confirm(`Delete banner "${b.title || b.id}"?`)) return;
+                                      const res = await strictApiRequest(`/admin/banners/${b.id}`, { method: 'DELETE' });
+                                      if (!res?.success) return showToast(res?.message || 'Failed to delete banner');
+                                      setBanners((p) => p.filter((x) => x.id !== b.id));
+                                      addAudit('Deleted Banner', 'CMS', b.title || b.id);
+                                      showToast('Banner deleted');
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" /> Delete
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
+                </div>
+              )}
+
+              {/* Banner Create / Edit Popup Modal */}
+              {showBannerModal && (
+                <div
+                  className="fixed inset-0 z-[1100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+                  onClick={() => setShowBannerModal(false)}
+                >
                   <form
+                    onClick={(e) => e.stopPropagation()}
                     onSubmit={async (e) => {
                       e.preventDefault();
                       if (!newBanner.title.trim()) return;
@@ -6593,7 +6765,7 @@ export const AdminDashboard = ({ onLogout }) => {
                         }
                         setBanners((p) => p.map((x) => (x.id === editingBannerId ? (res.data || { ...x, ...payload }) : x)));
                         setEditingBannerId(null);
-                        setNewBanner({ title: '', subtitle: '', button_text: 'Order Now', code: '', service: 'food', image: '' });
+                        setShowBannerModal(false);
                         addAudit('Updated Banner', 'CMS', res.data?.title || payload.title);
                         showToast('Banner updated!');
                         return;
@@ -6607,44 +6779,73 @@ export const AdminDashboard = ({ onLogout }) => {
                         return;
                       }
                       if (res.data) setBanners((p) => [res.data, ...p]);
-                      setNewBanner({ title: '', subtitle: '', button_text: 'Order Now', code: '', service: 'food', image: '' });
+                      setShowBannerModal(false);
                       addAudit('Created Banner', 'CMS', res.data?.title || payload.title);
-                      showToast('Banner created!');
+                      showToast('Banner published!');
                     }}
-                    className="grid grid-cols-2 gap-2.5"
+                    className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-5 space-y-4 shadow-2xl text-xs"
                   >
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Banner Title</label>
-                      <input required placeholder="Banner Title" value={newBanner.title} onChange={(e) => setNewBanner((p) => ({ ...p, title: e.target.value }))} className="w-full p-2 rounded-xl border" />
+                    <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                      <h3 className="font-black text-base text-gray-900">
+                        {editingBannerId ? 'Edit Banner' : 'Create New Banner'}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setShowBannerModal(false)}
+                        className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 font-black text-gray-700 cursor-pointer"
+                      >
+                        ✕
+                      </button>
                     </div>
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Subtitle / Message</label>
-                      <input placeholder="Subtitle or partner announcement" value={newBanner.subtitle} onChange={(e) => setNewBanner((p) => ({ ...p, subtitle: e.target.value }))} className="w-full p-2 rounded-xl border" />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Promo Code (Optional)</label>
-                      <input placeholder="Promo Code" value={newBanner.code} onChange={(e) => setNewBanner((p) => ({ ...p, code: e.target.value }))} className="w-full p-2 rounded-xl border uppercase" />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Target Audience</label>
-                      <CustomSelect
-                        value={newBanner.service}
-                        onChange={(val) => setNewBanner((p) => ({ ...p, service: val }))}
-                        options={[
+
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-black text-gray-700 block">
+                        1. Where should this banner show?
+                      </label>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {[
                           { value: 'food', label: 'Customer · Food' },
                           { value: 'ride', label: 'Customer · Rides' },
                           { value: 'parcel', label: 'Customer · Parcel' },
-                          { value: 'vendor', label: 'Vendors / Restaurants' },
-                          { value: 'rider', label: 'Riders / Drivers' },
-                          { value: 'partners', label: 'All Partners (Vendors & Riders)' }
-                        ]}
-                      />
+                          { value: 'rider', label: 'Rider App' },
+                          { value: 'vendor', label: 'Restaurant App' },
+                          { value: 'partners', label: 'Riders & Restaurants' }
+                        ].map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setNewBanner((p) => ({ ...p, service: opt.value }))}
+                            className={`px-2.5 py-2 rounded-xl border text-[11px] font-black cursor-pointer transition ${
+                              newBanner.service === opt.value
+                                ? 'bg-[#10151F] text-[#FFD000] border-[#10151F]'
+                                : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="col-span-2 space-y-1.5">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Banner Image (Upload or Paste URL)</label>
+
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-black text-gray-700 block">
+                        2. Banner Photo <span className="text-gray-400 font-semibold">(Wide 1200×400 px works best)</span>
+                      </label>
+                      {typeof newBanner.image === 'string' && /^(https?:\/\/|data:image\/|\/)/i.test(newBanner.image.trim()) && (
+                        <div className="relative rounded-xl overflow-hidden border border-gray-200">
+                          <img src={newBanner.image} alt="Banner preview" className="w-full h-32 object-cover" />
+                          <button
+                            type="button"
+                            onClick={() => setNewBanner((p) => ({ ...p, image: '' }))}
+                            className="absolute top-2 right-2 px-2.5 py-1 rounded-lg bg-red-600 text-white font-black text-[10px] cursor-pointer shadow"
+                          >
+                            Remove Photo
+                          </button>
+                        </div>
+                      )}
                       <div className="flex flex-wrap items-center gap-2">
-                        <label className="px-3 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 border border-gray-300 text-[11px] font-black text-gray-800 cursor-pointer shrink-0">
-                          {bannerUploading ? 'Uploading...' : 'Upload Image'}
+                        <label className="px-3.5 py-2 rounded-xl bg-gray-900 hover:bg-black text-[#FFD000] text-[11px] font-black cursor-pointer shrink-0">
+                          {bannerUploading ? 'Uploading...' : 'Upload Photo'}
                           <input
                             type="file"
                             accept="image/*"
@@ -6661,12 +6862,12 @@ export const AdminDashboard = ({ onLogout }) => {
                                   : (uploadRes?.success ? (uploadRes.url || uploadRes.data?.url || uploadRes.fileUrl || '') : '');
                                 if (uploadedUrl && /^(https?:\/\/|data:image\/|\/)/i.test(uploadedUrl)) {
                                   setNewBanner((p) => ({ ...p, image: uploadedUrl }));
-                                  showToast('Banner image uploaded!');
+                                  showToast('Banner photo uploaded!');
                                 } else {
                                   const reader = new FileReader();
                                   reader.onload = () => {
                                     setNewBanner((p) => ({ ...p, image: String(reader.result || '') }));
-                                    showToast('Banner image attached!');
+                                    showToast('Banner photo attached!');
                                   };
                                   reader.readAsDataURL(file);
                                 }
@@ -6679,238 +6880,117 @@ export const AdminDashboard = ({ onLogout }) => {
                         </label>
                         <input
                           type="text"
-                          placeholder="Or paste image URL (https://...)"
+                          placeholder="Or paste photo link (https://...)"
                           value={newBanner.image || ''}
                           onChange={(e) => setNewBanner((p) => ({ ...p, image: e.target.value }))}
-                          className="flex-1 min-w-[160px] p-2 rounded-xl border"
+                          className="flex-1 min-w-[160px] p-2 rounded-xl border font-semibold"
                         />
-                        {newBanner.image && (
-                          <button
-                            type="button"
-                            onClick={() => setNewBanner((p) => ({ ...p, image: '' }))}
-                            className="px-2.5 py-2 rounded-xl bg-red-50 text-red-600 font-bold text-[11px] cursor-pointer"
-                          >
-                            Remove
-                          </button>
-                        )}
                       </div>
-                      {typeof newBanner.image === 'string' && /^(https?:\/\/|data:image\/|\/)/i.test(newBanner.image.trim()) && (
-                        <img
-                          src={newBanner.image}
-                          alt="Banner preview"
-                          className="w-full h-24 object-cover rounded-xl border border-gray-200 mt-1"
-                        />
-                      )}
                     </div>
-                    <div className="col-span-2 flex gap-2">
-                      <button type="submit" disabled={bannerUploading} className="flex-1 py-2 rounded-xl bg-[#FFD000] text-black font-black cursor-pointer">
-                        {editingBannerId ? 'Save Banner Changes' : '+ Add Banner'}
+
+                    <div className="space-y-2">
+                      <label className="text-[11px] font-black text-gray-700 block">
+                        3. Heading &amp; Short Message
+                      </label>
+                      <input
+                        required
+                        placeholder="Banner Heading (e.g. Weekend Bonus ₹150)"
+                        value={newBanner.title}
+                        onChange={(e) => setNewBanner((p) => ({ ...p, title: e.target.value }))}
+                        className="w-full p-2.5 rounded-xl border font-semibold"
+                      />
+                      <input
+                        placeholder="Short Message (optional)"
+                        value={newBanner.subtitle}
+                        onChange={(e) => setNewBanner((p) => ({ ...p, subtitle: e.target.value }))}
+                        className="w-full p-2.5 rounded-xl border font-semibold"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-black text-gray-700 block">
+                        4. Promo Code <span className="text-gray-400 font-semibold">(Optional)</span>
+                      </label>
+                      <input
+                        placeholder="e.g. VRIDE20"
+                        value={newBanner.code}
+                        onChange={(e) => setNewBanner((p) => ({ ...p, code: e.target.value }))}
+                        className="w-full p-2.5 rounded-xl border uppercase font-semibold"
+                      />
+                    </div>
+
+                    <div className="flex gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowBannerModal(false)}
+                        className="px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-black cursor-pointer"
+                      >
+                        Cancel
                       </button>
-                      {editingBannerId && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingBannerId(null);
-                            setNewBanner({ title: '', subtitle: '', button_text: 'Order Now', code: '', service: 'food', image: '' });
-                          }}
-                          className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-black cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      )}
+                      <button
+                        type="submit"
+                        disabled={bannerUploading}
+                        className="flex-1 py-2.5 rounded-xl bg-[#FFD000] hover:bg-yellow-400 text-black font-black cursor-pointer"
+                      >
+                        {editingBannerId ? 'Save Changes' : 'Publish Banner'}
+                      </button>
                     </div>
                   </form>
-                  <div className="space-y-2 max-h-60 overflow-y-auto">
-                    {banners.map((b) => (
-                      <div key={b.id} className={`p-2.5 rounded-xl border flex justify-between items-center gap-2 ${editingBannerId === b.id ? 'bg-amber-50/70 border-[#FFD000] ring-1 ring-[#FFD000]' : 'bg-gray-50'}`}>
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          {typeof b.image === 'string' && /^(https?:\/\/|data:image\/|\/)/i.test(b.image.trim()) && (
-                            <img src={b.image} alt={b.title} className="w-12 h-9 rounded-lg object-cover border border-gray-200 shrink-0" />
-                          )}
-                          <div className="min-w-0">
-                            <span className="font-black block truncate">{b.title}</span>
-                            <span className="text-[10px] text-gray-500 uppercase font-bold">
-                              {b.service === 'vendor' ? 'Vendors' : b.service === 'rider' ? 'Riders' : b.service === 'partners' ? 'Vendors & Riders' : b.service}
-                              {b.code ? ` · ${b.code}` : ''}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const nextActive = !b.active;
-                              const res = await strictApiRequest(`/admin/banners/${b.id}`, { method: 'PUT', body: JSON.stringify({ active: nextActive }) });
-                              if (!res?.success) return showToast(res?.message || 'Failed to update banner');
-                              setBanners((p) => p.map((x) => (x.id === b.id ? { ...x, active: nextActive } : x)));
-                            }}
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-black cursor-pointer ${b.active !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-600'}`}
-                          >
-                            {b.active !== false ? 'Active' : 'Paused'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingBannerId(b.id);
-                              setNewBanner({
-                                title: b.title || '',
-                                subtitle: b.subtitle || '',
-                                button_text: b.button_text || 'Order Now',
-                                code: b.code || '',
-                                service: b.service || 'food',
-                                image: b.image || ''
-                              });
-                            }}
-                            className="p-1 text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
-                            title="Edit banner"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              if (!window.confirm(`Delete banner "${b.title || b.id}"?`)) return;
-                              const res = await strictApiRequest(`/admin/banners/${b.id}`, { method: 'DELETE' });
-                              if (!res?.success) return showToast(res?.message || 'Failed to delete banner');
-                              if (editingBannerId === b.id) {
-                                setEditingBannerId(null);
-                                setNewBanner({ title: '', subtitle: '', button_text: 'Order Now', code: '', service: 'food', image: '' });
-                              }
-                              setBanners((p) => p.filter((x) => x.id !== b.id));
-                              addAudit('Deleted Banner', 'CMS', b.title || b.id);
-                              showToast('Banner deleted');
-                            }}
-                            className="p-1 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
-                            title="Delete banner"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
                 </div>
+              )}
 
-                {/* Coupons CRUD */}
-                <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3 text-xs">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-black text-sm">Promo Coupons ({coupons.length})</h3>
-                    {editingCouponId && (
-                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black">
-                        Editing Coupon
-                      </span>
-                    )}
-                  </div>
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      if (!newCoupon.code.trim()) return;
-                      if (newCoupon.discount_type === 'percent' && (Number(newCoupon.discount_value) <= 0 || Number(newCoupon.discount_value) > 100)) {
-                        showToast('Percentage discount must be between 1% and 100%.');
-                        return;
-                      }
-                      const payload = {
-                        ...newCoupon,
-                        code: newCoupon.code.trim().toUpperCase(),
-                      };
-                      if (editingCouponId) {
-                        const res = await strictApiRequest(`/admin/coupons/${editingCouponId}`, {
-                          method: 'PUT',
-                          body: JSON.stringify(payload)
-                        });
-                        if (!res?.success) {
-                          showToast(res?.message || 'Failed to update coupon');
-                          return;
-                        }
-                        setCoupons((p) => p.map((x) => (x.id === editingCouponId ? (res.data || { ...x, ...payload }) : x)));
+              {/* TAB 2: Promo Coupons + Vendor Approvals */}
+              {marketingTab === 'coupons' && (
+                <div className="space-y-5">
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-4 text-xs">
+                  <div className="flex items-center justify-between flex-wrap gap-3">
+                    <div>
+                      <h3 className="font-black text-base text-gray-900">Promo Coupons ({coupons.length})</h3>
+                      <p className="text-[11px] text-gray-500 font-medium">
+                        Coupons created here show in Customer Rewards &amp; work at checkout.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
                         setEditingCouponId(null);
                         setNewCoupon({ code: '', title: '', discount_type: 'percent', discount_value: 20, min_order: 199, max_discount: 100 });
-                        addAudit('Updated Coupon', 'CMS', res.data?.code || payload.code);
-                        showToast('Coupon updated!');
-                        return;
-                      }
-                      const res = await strictApiRequest('/admin/coupons', {
-                        method: 'POST',
-                        body: JSON.stringify({ ...payload, active: true })
-                      });
-                      if (!res?.success) {
-                        showToast(res?.message || 'Failed to create coupon');
-                        return;
-                      }
-                      if (res.data) setCoupons((p) => [res.data, ...p]);
-                      setNewCoupon({ code: '', title: '', discount_type: 'percent', discount_value: 20, min_order: 199, max_discount: 100 });
-                      addAudit('Created Coupon', 'CMS', res.data?.code || payload.code);
-                      showToast('Coupon created!');
-                    }}
-                    className="grid grid-cols-2 gap-2.5"
-                  >
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Coupon Code</label>
-                      <input required placeholder="Code (e.g. VRIDE20)" value={newCoupon.code} onChange={(e) => setNewCoupon((p) => ({ ...p, code: e.target.value }))} className="w-full p-2 rounded-xl border uppercase" />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Coupon Title / Description</label>
-                      <input required placeholder="e.g. 20% OFF on Food" value={newCoupon.title} onChange={(e) => setNewCoupon((p) => ({ ...p, title: e.target.value }))} className="w-full p-2 rounded-xl border" />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Discount Type</label>
-                      <select value={newCoupon.discount_type} onChange={(e) => setNewCoupon((p) => ({ ...p, discount_type: e.target.value }))} className="w-full p-2 rounded-xl border bg-white font-semibold">
-                        <option value="percent">Percent (%)</option>
-                        <option value="flat">Flat (₹)</option>
-                      </select>
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase block">
-                        {newCoupon.discount_type === 'flat' ? 'Discount Amount (₹)' : 'Discount Percentage (%)'}
-                      </label>
-                      <input type="number" min="0" placeholder={newCoupon.discount_type === 'flat' ? 'e.g. 50' : 'e.g. 20'} value={newCoupon.discount_value} onChange={(e) => setNewCoupon((p) => ({ ...p, discount_value: Math.max(0, Number(e.target.value)) }))} className="w-full p-2 rounded-xl border" />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Minimum Order (₹)</label>
-                      <input type="number" min="0" placeholder="e.g. 199" value={newCoupon.min_order} onChange={(e) => setNewCoupon((p) => ({ ...p, min_order: Math.max(0, Number(e.target.value)) }))} className="w-full p-2 rounded-xl border" />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase block">Max Discount Cap (₹)</label>
-                      <input type="number" min="0" placeholder="e.g. 100" value={newCoupon.max_discount} onChange={(e) => setNewCoupon((p) => ({ ...p, max_discount: Math.max(0, Number(e.target.value)) }))} className="w-full p-2 rounded-xl border" />
-                    </div>
-                    <div className="col-span-2 flex gap-2">
-                      <button type="submit" className="flex-1 py-2 rounded-xl bg-[#FFD000] text-black font-black cursor-pointer">
-                        {editingCouponId ? 'Save Coupon Changes' : '+ Add Coupon'}
-                      </button>
-                      {editingCouponId && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingCouponId(null);
-                            setNewCoupon({ code: '', title: '', discount_type: 'percent', discount_value: 20, min_order: 199, max_discount: 100 });
-                          }}
-                          className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-black cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      )}
-                    </div>
-                  </form>
-                  <div className="space-y-2 max-h-60 overflow-y-auto">
-                    {coupons.map((c) => (
-                      <div key={c.id} className={`p-2.5 rounded-xl border flex justify-between items-center gap-2 ${editingCouponId === c.id ? 'bg-amber-50/70 border-[#FFD000] ring-1 ring-[#FFD000]' : 'bg-gray-50'}`}>
-                        <div className="min-w-0">
-                          <span className="font-black block truncate">{c.code} · {c.title}</span>
-                          <span className="text-[10px] text-gray-500">Min ₹{c.min_order || 0} · {c.discount_type === 'flat' ? `Flat ₹${c.discount_value}` : `${c.discount_value}%`}</span>
+                        setShowCouponModal(true);
+                      }}
+                      className="px-4 py-2.5 rounded-xl bg-[#FFD000] hover:bg-yellow-400 text-black font-black text-xs shadow-xs cursor-pointer"
+                    >
+                      + Add New Coupon
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {coupons.length === 0 ? (
+                      <div className="md:col-span-2 p-8 text-center rounded-2xl border border-dashed border-gray-200 text-gray-500 font-semibold">
+                        No promo coupons yet. Click <strong>+ Add New Coupon</strong> to create one.
+                      </div>
+                    ) : coupons.map((c) => (
+                      <div key={c.id} className="p-3.5 rounded-2xl border border-gray-200 bg-gray-50/70 flex flex-col justify-between gap-2.5">
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="px-2.5 py-0.5 rounded-lg bg-[#10151F] text-[#FFD000] font-black text-xs">{c.code}</span>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const nextActive = !c.active;
+                                const res = await strictApiRequest(`/admin/coupons/${c.id}`, { method: 'PUT', body: JSON.stringify({ active: nextActive }) });
+                                if (!res?.success) return showToast(res?.message || 'Failed to update coupon');
+                                setCoupons((p) => p.map((x) => (x.id === c.id ? { ...x, active: nextActive } : x)));
+                              }}
+                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-black cursor-pointer ${c.active !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-600'}`}
+                            >
+                              {c.active !== false ? '● Active' : 'Paused'}
+                            </button>
+                          </div>
+                          <p className="font-bold text-gray-900 mt-1.5">{c.title}</p>
+                          <p className="text-[11px] text-gray-500">
+                            {c.discount_type === 'flat' ? `Flat ₹${c.discount_value} OFF` : `${c.discount_value}% OFF (up to ₹${c.max_discount || 100})`} · Min Order ₹{c.min_order || 0}
+                          </p>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const nextActive = !c.active;
-                              const res = await strictApiRequest(`/admin/coupons/${c.id}`, { method: 'PUT', body: JSON.stringify({ active: nextActive }) });
-                              if (!res?.success) return showToast(res?.message || 'Failed to update coupon');
-                              setCoupons((p) => p.map((x) => (x.id === c.id ? { ...x, active: nextActive } : x)));
-                            }}
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-black cursor-pointer ${c.active !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-600'}`}
-                          >
-                            {c.active !== false ? 'Active' : 'Inactive'}
-                          </button>
+                        <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-gray-200/70">
                           <button
                             type="button"
                             onClick={() => {
@@ -6923,11 +7003,11 @@ export const AdminDashboard = ({ onLogout }) => {
                                 min_order: Number(c.min_order ?? 0),
                                 max_discount: Number(c.max_discount ?? 100)
                               });
+                              setShowCouponModal(true);
                             }}
-                            className="p-1 text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
-                            title="Edit coupon"
+                            className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
                           >
-                            <Edit3 className="w-3.5 h-3.5" />
+                            <Edit3 className="w-3 h-3" /> Edit
                           </button>
                           <button
                             type="button"
@@ -6935,25 +7015,124 @@ export const AdminDashboard = ({ onLogout }) => {
                               if (!window.confirm(`Delete coupon "${c.code}"?`)) return;
                               const res = await strictApiRequest(`/admin/coupons/${c.id}`, { method: 'DELETE' });
                               if (!res?.success) return showToast(res?.message || 'Failed to delete coupon');
-                              if (editingCouponId === c.id) {
-                                setEditingCouponId(null);
-                                setNewCoupon({ code: '', title: '', discount_type: 'percent', discount_value: 20, min_order: 199, max_discount: 100 });
-                              }
                               setCoupons((p) => p.filter((x) => x.id !== c.id));
                               addAudit('Deleted Coupon', 'CMS', c.code || c.id);
                               showToast('Coupon deleted');
                             }}
-                            className="p-1 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
-                            title="Delete coupon"
+                            className="px-2.5 py-1 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-3 h-3" /> Delete
                           </button>
                         </div>
                       </div>
                     ))}
                   </div>
                 </div>
-              </div>
+
+                {/* Coupon Create / Edit Popup Modal */}
+                {showCouponModal && (
+                  <div
+                    className="fixed inset-0 z-[1100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+                    onClick={() => setShowCouponModal(false)}
+                  >
+                    <form
+                      onClick={(e) => e.stopPropagation()}
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!newCoupon.code.trim()) return;
+                        if (newCoupon.discount_type === 'percent' && (Number(newCoupon.discount_value) <= 0 || Number(newCoupon.discount_value) > 100)) {
+                          showToast('Percentage discount must be between 1% and 100%.');
+                          return;
+                        }
+                        const payload = {
+                          ...newCoupon,
+                          code: newCoupon.code.trim().toUpperCase(),
+                        };
+                        if (editingCouponId) {
+                          const res = await strictApiRequest(`/admin/coupons/${editingCouponId}`, {
+                            method: 'PUT',
+                            body: JSON.stringify(payload)
+                          });
+                          if (!res?.success) {
+                            showToast(res?.message || 'Failed to update coupon');
+                            return;
+                          }
+                          setCoupons((p) => p.map((x) => (x.id === editingCouponId ? (res.data || { ...x, ...payload }) : x)));
+                          setEditingCouponId(null);
+                          setShowCouponModal(false);
+                          addAudit('Updated Coupon', 'CMS', res.data?.code || payload.code);
+                          showToast('Coupon updated!');
+                          return;
+                        }
+                        const res = await strictApiRequest('/admin/coupons', {
+                          method: 'POST',
+                          body: JSON.stringify({ ...payload, active: true })
+                        });
+                        if (!res?.success) {
+                          showToast(res?.message || 'Failed to create coupon');
+                          return;
+                        }
+                        if (res.data) setCoupons((p) => [res.data, ...p]);
+                        setShowCouponModal(false);
+                        addAudit('Created Coupon', 'CMS', res.data?.code || payload.code);
+                        showToast('Coupon created!');
+                      }}
+                      className="bg-white rounded-3xl max-w-md w-full p-5 space-y-3.5 shadow-2xl text-xs"
+                    >
+                      <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                        <h3 className="font-black text-base text-gray-900">
+                          {editingCouponId ? 'Edit Coupon' : 'Create New Coupon'}
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => setShowCouponModal(false)}
+                          className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 font-black text-gray-700 cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-black text-gray-700 block">1. Coupon Code (what customer types)</label>
+                        <input required placeholder="e.g. VRIDE20" value={newCoupon.code} onChange={(e) => setNewCoupon((p) => ({ ...p, code: e.target.value }))} className="w-full p-2.5 rounded-xl border uppercase font-semibold" />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-black text-gray-700 block">2. Offer Description</label>
+                        <input required placeholder="e.g. 20% OFF on Food Orders" value={newCoupon.title} onChange={(e) => setNewCoupon((p) => ({ ...p, title: e.target.value }))} className="w-full p-2.5 rounded-xl border font-semibold" />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-black text-gray-700 block">3. Discount Type</label>
+                          <select value={newCoupon.discount_type} onChange={(e) => setNewCoupon((p) => ({ ...p, discount_type: e.target.value }))} className="w-full p-2.5 rounded-xl border bg-white font-semibold">
+                            <option value="percent">Percent (%)</option>
+                            <option value="flat">Flat Amount (₹)</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-black text-gray-700 block">
+                            {newCoupon.discount_type === 'flat' ? 'Amount (₹)' : 'Percent (%)'}
+                          </label>
+                          <input type="number" min="0" value={newCoupon.discount_value} onChange={(e) => setNewCoupon((p) => ({ ...p, discount_value: Math.max(0, Number(e.target.value)) }))} className="w-full p-2.5 rounded-xl border font-semibold" />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-black text-gray-700 block">4. Minimum Order (₹)</label>
+                          <input type="number" min="0" value={newCoupon.min_order} onChange={(e) => setNewCoupon((p) => ({ ...p, min_order: Math.max(0, Number(e.target.value)) }))} className="w-full p-2.5 rounded-xl border font-semibold" />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-black text-gray-700 block">Max Discount Cap (₹)</label>
+                          <input type="number" min="0" value={newCoupon.max_discount} onChange={(e) => setNewCoupon((p) => ({ ...p, max_discount: Math.max(0, Number(e.target.value)) }))} className="w-full p-2.5 rounded-xl border font-semibold" />
+                        </div>
+                      </div>
+                      <div className="flex gap-2 pt-2">
+                        <button type="button" onClick={() => setShowCouponModal(false)} className="px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-black cursor-pointer">
+                          Cancel
+                        </button>
+                        <button type="submit" className="flex-1 py-2.5 rounded-xl bg-[#FFD000] hover:bg-yellow-400 text-black font-black cursor-pointer">
+                          {editingCouponId ? 'Save Changes' : 'Create Coupon'}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                )}
 
               {/* Vendor Offer & Coupon Approvals */}
               <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3 text-xs">
@@ -7067,6 +7246,8 @@ export const AdminDashboard = ({ onLogout }) => {
                   );
                 })()}
               </div>
+                </div>
+              )}
             </div>
           )}
 

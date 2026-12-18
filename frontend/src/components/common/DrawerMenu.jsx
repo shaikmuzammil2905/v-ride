@@ -26,14 +26,20 @@ export const DrawerMenu = ({ isOpen, onClose, onNavigate }) => {
         setCoupons(res.coupons);
       }
     });
-  }, [isOpen]);
+    const onHwBack = (e) => {
+      e.preventDefault();
+      onClose();
+    };
+    window.addEventListener('vride:hardware-back', onHwBack);
+    return () => window.removeEventListener('vride:hardware-back', onHwBack);
+  }, [isOpen, onClose]);
 
   const savedAddresses = Array.isArray(currentUser?.savedAddresses) ? currentUser.savedAddresses : [];
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex select-none">
+    <div className="fixed inset-0 z-[1100] flex select-none">
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-black/70 backdrop-blur-xs transition-opacity animate-fadeIn"
@@ -41,12 +47,12 @@ export const DrawerMenu = ({ isOpen, onClose, onNavigate }) => {
       />
 
       {/* Slide-in Drawer matching image copy 33.png */}
-      <div className="relative w-[85%] max-w-[320px] bg-white h-full shadow-2xl flex flex-col justify-between z-10 animate-slideRight overflow-y-auto">
+      <div className="relative w-[85%] max-w-[320px] bg-white h-full shadow-2xl flex flex-col justify-between z-10 animate-slideRight overflow-y-auto pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
         <div>
           {/* ============================================================ */}
           {/* 1. DARK HEADER WITH LOGO & CLOSE BUTTON (image copy 33.png)   */}
           {/* ============================================================ */}
-          <div className="relative bg-[#0b0e14] text-white p-5 pb-6 overflow-hidden">
+          <div className="relative bg-[#0b0e14] text-white px-5 pt-[calc(1.25rem+env(safe-area-inset-top,0px))] pb-6 overflow-hidden">
             {/* Glow */}
             <div className="absolute -top-10 -right-10 w-36 h-36 bg-[#FFD600]/15 rounded-full blur-2xl pointer-events-none"></div>
 

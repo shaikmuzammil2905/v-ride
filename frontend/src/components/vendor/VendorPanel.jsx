@@ -19,6 +19,7 @@ import {
 import { apiRequest, strictApiRequest, uploadMediaToS3, detectCurrentGpsWithAddress } from '../../services/api';
 import { getSocket, joinSocketRoom } from '../../services/socket';
 import { useApp } from '../../context/AppContext';
+import { playNotificationChime } from '../../utils/soundAlerts';
 
 export const VendorPanel = ({ onLogout }) => {
   const { authUser } = useApp();
@@ -214,6 +215,33 @@ export const VendorPanel = ({ onLogout }) => {
   useEffect(() => {
     showBankFormRef.current = showBankForm;
   }, [showBankForm]);
+
+  const pendingFoodCount = orders.filter((o) => ['pending', 'placed'].includes(String(o.status || '').toLowerCase())).length;
+  useEffect(() => {
+    if (pendingFoodCount === 0) return undefined;
+    playNotificationChime('vendor_order');
+    const timer = setInterval(() => {
+      playNotificationChime('vendor_order');
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [pendingFoodCount]);
+
+  useEffect(() => {
+    const onHwBack = (e) => {
+      if (menuOpen) {
+        e.preventDefault();
+        setMenuOpen(false);
+      } else if (subPage) {
+        e.preventDefault();
+        setSubPage(null);
+      } else if (activeTab !== 'home') {
+        e.preventDefault();
+        setActiveTab('home');
+      }
+    };
+    window.addEventListener('vride:hardware-back', onHwBack);
+    return () => window.removeEventListener('vride:hardware-back', onHwBack);
+  }, [menuOpen, subPage, activeTab]);
   const [editingBankIdx, setEditingBankIdx] = useState(null);
   const [rejectingOrderId, setRejectingOrderId] = useState(null);
   const [rejectReason, setRejectReason] = useState('Item unavailable');
@@ -608,7 +636,7 @@ export const VendorPanel = ({ onLogout }) => {
     : restaurant.rating;
 
   return (
-    <div className="min-h-screen bg-[#F5F6F8] text-gray-900 flex flex-col select-none">
+    <div className="h-[100dvh] overflow-hidden bg-[#F5F6F8] text-gray-900 flex flex-col select-none">
       {toast && (
         <div className="fixed top-16 right-4 z-50 bg-[#10151F] text-[#FFD000] px-4 py-2.5 rounded-2xl shadow-xl text-xs font-black border border-[#FFD000]/40">
           {toast}
@@ -616,21 +644,22 @@ export const VendorPanel = ({ onLogout }) => {
       )}
 
       <PartnerHeader
-        roleLabel="RESTAURANT PARTNER"
-        userName={restaurant.name}
+        roleLabel="VENDOR"
+        userName=""
+        statusDot={restaurant.isOpen ? 'online' : 'offline'}
         notifications={notifications}
         onMarkAllRead={() => setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))}
         onToggleMenu={() => setMenuOpen((prev) => !prev)}
         onLogout={onLogout}
       />
 
-      <div className="flex-1 flex flex-col md:flex-row">
+      <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
         {/* Mobile Slide-Out Menu Drawer */}
         {menuOpen && (
           <div className="fixed inset-0 z-50 flex md:hidden" onClick={() => setMenuOpen(false)}>
             <div className="fixed inset-0 bg-black/50 backdrop-blur-[1px]" />
             <aside
-              className="relative z-10 w-64 max-w-[82vw] bg-[#10151F] text-white flex flex-col p-4 space-y-2 shadow-2xl h-full"
+              className="relative z-10 w-64 max-w-[82vw] bg-[#10151F] text-white flex flex-col px-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] space-y-2 shadow-2xl h-full"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between pb-3 border-b border-white/10">
@@ -740,7 +769,7 @@ export const VendorPanel = ({ onLogout }) => {
         </aside>
 
         {/* Main Content */}
-        <main className="flex-1 max-w-4xl w-full mx-auto pb-24 md:pb-8">
+        <main className="flex-1 max-w-4xl w-full mx-auto overflow-y-auto pb-24 md:pb-8">
           {/* SUBPAGE: ORDER DETAILS */}
           {subPage === 'order_detail' && selectedOrder && (() => {
             const { itemTotal, deliveryFee, customerTotal, gross, rate, commission, net } = orderTotals(selectedOrder);
@@ -3060,7 +3089,7 @@ export const VendorPanel = ({ onLogout }) => {
       </div>
 
       {/* MOBILE BOTTOM NAVIGATION */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-[#10151F] border-t border-white/10 px-2 py-1.5 flex items-center justify-around z-40">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-[#10151F] border-t border-white/10 px-2 pt-1.5 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] flex items-center justify-around z-40">
         {navTabs.map((t) => {
           const Icon = t.icon;
           const active = activeTab === t.id && !subPage;
