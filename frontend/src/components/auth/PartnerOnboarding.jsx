@@ -8,11 +8,10 @@ import { useApp } from '../../context/AppContext';
 import { FALLBACK_INDIA_CATALOG, getOnboardingSummary, getPermittedOnboardingCatalog, validateRiderOnboardingZones } from '../../utils/boundaryHelper';
 import DocumentUploadField from './DocumentUploadField';
 import { GoogleSignInButton } from './AuthShared';
-import CustomSelect from '../common/CustomSelect';
 
-export const PartnerOnboarding = ({ onBackToLogin, initialType = null }) => {
+export const PartnerOnboarding = ({ onBackToLogin }) => {
   const { activeBoundary } = useApp();
-  const [selectedType, setSelectedType] = useState(initialType); // null | 'restaurant' | 'rider' | 'track'
+  const [selectedType, setSelectedType] = useState(null); // null | 'restaurant' | 'rider' | 'track'
   const [submittedApp, setSubmittedApp] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -395,128 +394,16 @@ export const PartnerOnboarding = ({ onBackToLogin, initialType = null }) => {
           </button>
         </form>
 
-        {trackResult && (() => {
-          const rawSt = String(trackResult.status || 'pending').toLowerCase();
-          const isApproved = rawSt === 'approved' || rawSt === 'verified';
-          const isInProgress = rawSt === 'under_review' || rawSt === 'in_progress' || rawSt === 'in progress';
-          const isDeclined = rawSt === 'declined' || rawSt === 'rejected';
-          const stageLabel = isApproved
-            ? 'Completed (Verified & Approved)'
-            : isInProgress
-              ? 'In Progress (Under Verification)'
-              : isDeclined
-                ? 'Declined'
-                : 'Pending Verification';
-          const stageBadgeClass = isApproved
-            ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-            : isInProgress
-              ? 'bg-blue-100 text-blue-800 border-blue-200'
-              : isDeclined
-                ? 'bg-red-100 text-red-700 border-red-200'
-                : 'bg-amber-100 text-amber-800 border-amber-200';
-          const currentStep = isApproved || isDeclined ? 3 : isInProgress ? 2 : 1;
-
-          return (
-            <div className="p-4 rounded-2xl bg-gray-50 border border-gray-200 text-xs space-y-3.5">
-              {/* Header + Status Badge */}
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <span className="font-black text-sm text-gray-900 block">{trackResult.name}</span>
-                  <span className="text-[11px] text-gray-500">
-                    {trackResult.type === 'restaurant' ? 'Restaurant Owner' : 'Rider Partner'} · ID: {trackResult.applicationId || trackResult.id}
-                  </span>
-                  {trackResult.appliedOn && (
-                    <span className="text-[10px] text-gray-400 block">Applied on {trackResult.appliedOn}</span>
-                  )}
-                </div>
-                <span className={`px-2.5 py-1 rounded-full border text-[10px] font-black uppercase shrink-0 ${stageBadgeClass}`}>
-                  {isApproved ? 'Completed' : isInProgress ? 'In Progress' : isDeclined ? 'Declined' : 'Pending'}
-                </span>
-              </div>
-
-              {/* 3-Step Visual Progress Tracker */}
-              <div className="p-3 rounded-xl bg-white border border-gray-200 space-y-2">
-                <div className="flex items-center justify-between text-[10px] font-black">
-                  <span className="text-gray-500 uppercase">Current Stage</span>
-                  <span className={isApproved ? 'text-emerald-700' : isInProgress ? 'text-blue-700' : isDeclined ? 'text-red-600' : 'text-amber-700'}>
-                    {stageLabel}
-                  </span>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5 pt-1">
-                  {[
-                    { step: 1, label: 'Pending' },
-                    { step: 2, label: 'In Progress' },
-                    { step: 3, label: isDeclined ? 'Declined' : 'Completed' }
-                  ].map((s) => {
-                    const reached = currentStep >= s.step;
-                    const barColor = !reached
-                      ? 'bg-gray-200'
-                      : isDeclined && s.step === 3
-                        ? 'bg-red-500'
-                        : isApproved
-                          ? 'bg-emerald-500'
-                          : isInProgress && s.step === 2
-                            ? 'bg-blue-500'
-                            : 'bg-[#FFD000]';
-                    return (
-                      <div key={s.step} className="space-y-1">
-                        <div className={`h-2 rounded-full ${barColor}`} />
-                        <span className={`text-[10px] font-bold block text-center ${reached ? 'text-gray-900' : 'text-gray-400'}`}>
-                          {s.label}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {trackResult.remarks && (
-                <div className={`p-2.5 rounded-xl border text-[11px] font-semibold ${
-                  isDeclined ? 'bg-red-50 border-red-200 text-red-700' : 'bg-white border-gray-200 text-gray-700'
-                }`}>
-                  Admin Note: {trackResult.remarks}
-                </div>
-              )}
-
-              {Array.isArray(trackResult.verificationHistory) && trackResult.verificationHistory.length > 0 && (
-                <div className="space-y-1.5 pt-1 border-t border-gray-200">
-                  <span className="text-[10px] font-black uppercase text-gray-500 block">Verification Updates</span>
-                  <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                    {trackResult.verificationHistory.map((h, i) => (
-                      <div key={i} className="pl-2.5 border-l-2 border-[#FFD000] text-[11px]">
-                        <span className="font-bold text-gray-900 block">{h.action || h.status}</span>
-                        {h.remarks && <span className="text-gray-600 block">{h.remarks}</span>}
-                        {h.timestamp && (
-                          <span className="text-[10px] text-gray-400">
-                            {new Date(h.timestamp).toLocaleString('en-IN')}
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {isApproved ? (
-                <button
-                  type="button"
-                  onClick={onBackToLogin}
-                  className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs cursor-pointer"
-                >
-                  Verified &amp; Approved — Login Now →
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleTrackStatus}
-                  className="w-full py-2 rounded-xl bg-gray-200 hover:bg-gray-300 text-gray-800 font-black text-xs cursor-pointer"
-                >
-                  Refresh Status
-                </button>
-              )}
+        {trackResult && (
+          <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-200 text-xs space-y-1.5">
+            <div className="flex justify-between font-black">
+              <span>{trackResult.name}</span>
+              <span className="uppercase text-amber-700">{trackResult.status}</span>
             </div>
-          );
-        })()}
+            <p className="text-[11px] text-gray-500">ID: {trackResult.applicationId || trackResult.id}</p>
+            {trackResult.remarks && <p className="text-[11px] text-red-600">Remarks: {trackResult.remarks}</p>}
+          </div>
+        )}
       </div>
     );
   }
@@ -524,7 +411,7 @@ export const PartnerOnboarding = ({ onBackToLogin, initialType = null }) => {
   // 3. RESTAURANT ONBOARDING FORM (Scope of Work Page 1)
   if (selectedType === 'restaurant') {
     return (
-      <form onSubmit={handleRestaurantSubmit} className="space-y-4 text-xs">
+      <form onSubmit={handleRestaurantSubmit} className="space-y-4 max-h-[68vh] overflow-y-auto pr-1 text-xs">
         <div className="flex items-center justify-between sticky top-0 bg-white pb-2 border-b z-10">
           <button
             type="button"
@@ -576,15 +463,11 @@ export const PartnerOnboarding = ({ onBackToLogin, initialType = null }) => {
           <h4 className="font-black text-gray-900 flex items-center gap-1.5"><Store className="w-3.5 h-3.5" /> 2. Restaurant Information</h4>
           <input type="text" placeholder="Restaurant Name *" required value={restForm.restaurantName} onChange={(e) => setRestForm({ ...restForm, restaurantName: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
           <div className="grid grid-cols-2 gap-2">
-            <CustomSelect
-              value={restForm.restaurantType}
-              onChange={(val) => setRestForm({ ...restForm, restaurantType: val })}
-              options={[
-                { value: 'Both', label: 'Veg & Non-Veg' },
-                { value: 'Veg', label: 'Pure Veg' },
-                { value: 'Non-Veg', label: 'Non-Veg' }
-              ]}
-            />
+            <select value={restForm.restaurantType} onChange={(e) => setRestForm({ ...restForm, restaurantType: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-bold">
+              <option value="Both">Veg & Non-Veg</option>
+              <option value="Veg">Pure Veg</option>
+              <option value="Non-Veg">Non-Veg</option>
+            </select>
             <input type="text" placeholder="Cuisines (e.g. Biryani)" value={restForm.cuisines} onChange={(e) => setRestForm({ ...restForm, cuisines: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
           </div>
           <input type="text" placeholder="Complete Restaurant Address *" required value={restForm.address} onChange={(e) => setRestForm({ ...restForm, address: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
@@ -700,7 +583,7 @@ export const PartnerOnboarding = ({ onBackToLogin, initialType = null }) => {
 
   // 4. RIDER ONBOARDING FORM (Scope of Work Page 2)
   return (
-    <form onSubmit={handleRiderSubmit} className="space-y-4 text-xs">
+    <form onSubmit={handleRiderSubmit} className="space-y-4 max-h-[68vh] overflow-y-auto pr-1 text-xs">
       <div className="flex items-center justify-between sticky top-0 bg-white pb-2 border-b z-10">
         <button
           type="button"
@@ -756,16 +639,12 @@ export const PartnerOnboarding = ({ onBackToLogin, initialType = null }) => {
       <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200 space-y-2.5">
         <h4 className="font-black text-gray-900 flex items-center gap-1.5"><Bike className="w-3.5 h-3.5" /> 2. Vehicle Information</h4>
         <div className="grid grid-cols-2 gap-2">
-          <CustomSelect
-            value={riderForm.vehicleType}
-            onChange={(val) => setRiderForm({ ...riderForm, vehicleType: val })}
-            options={[
-              { value: 'Bike', label: 'Bike' },
-              { value: 'Scooter', label: 'Scooter' },
-              { value: 'Auto', label: 'Auto' },
-              { value: 'Car', label: 'Car' }
-            ]}
-          />
+          <select value={riderForm.vehicleType} onChange={(e) => setRiderForm({ ...riderForm, vehicleType: e.target.value })} className="px-3 py-2 rounded-xl border bg-white font-bold">
+            <option value="Bike">Bike</option>
+            <option value="Scooter">Scooter</option>
+            <option value="Auto">Auto</option>
+            <option value="Car">Car</option>
+          </select>
           <input type="text" placeholder="Vehicle Reg. No. *" required value={riderForm.vehicleNumber} onChange={(e) => setRiderForm({ ...riderForm, vehicleNumber: e.target.value })} className="px-3 py-2 rounded-xl border bg-white font-semibold" />
         </div>
         <input type="text" placeholder="Vehicle Model (e.g. Honda Activa 6G) *" required value={riderForm.vehicleModel} onChange={(e) => setRiderForm({ ...riderForm, vehicleModel: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-semibold" />
@@ -865,14 +744,10 @@ export const PartnerOnboarding = ({ onBackToLogin, initialType = null }) => {
         </div>
         <div>
           <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">Work Availability</label>
-          <CustomSelect
-            value={riderForm.availability}
-            onChange={(val) => setRiderForm({ ...riderForm, availability: val })}
-            options={[
-              { value: 'Full-time', label: 'Full-time' },
-              { value: 'Part-time', label: 'Part-time' }
-            ]}
-          />
+          <select value={riderForm.availability} onChange={(e) => setRiderForm({ ...riderForm, availability: e.target.value })} className="w-full px-3 py-2 rounded-xl border bg-white font-bold">
+            <option value="Full-time">Full-time</option>
+            <option value="Part-time">Part-time</option>
+          </select>
         </div>
 
         <div className="p-2.5 rounded-xl bg-white border border-gray-200 space-y-2">
@@ -922,14 +797,15 @@ export const PartnerOnboarding = ({ onBackToLogin, initialType = null }) => {
                 )}
 
                 <div className="flex items-center gap-2 pt-1 border-t border-gray-100">
-                  <CustomSelect
-                    size="sm"
-                    align="left"
-                    className="w-36 shrink-0"
+                  <select
                     value={activeStateEntry?.state || ''}
-                    onChange={(val) => setZoneStateFilter(val)}
-                    options={permittedCatalog.map((st) => ({ value: st.state, label: st.state }))}
-                  />
+                    onChange={(e) => setZoneStateFilter(e.target.value)}
+                    className="px-2 py-1 rounded-lg border border-gray-200 bg-gray-50 text-[10px] font-bold"
+                  >
+                    {permittedCatalog.map((st) => (
+                      <option key={st.state} value={st.state}>{st.state}</option>
+                    ))}
+                  </select>
                   <div className="flex flex-wrap gap-1 flex-1">
                     {(activeStateEntry?.cities || []).map((c) => {
                       const active = riderForm.serviceZones.includes(c.city);

@@ -210,9 +210,12 @@ export const FoodOrdering = ({ onNavigate, onSelectRestaurant, onOpenCart }) => 
 
           <button
             type="button"
-            onClick={() => onNavigate('notifications')}
+            onClick={() => {
+              setShowNotifications(true);
+              setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+            }}
             aria-label="Notifications"
-            className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-white transition hover:bg-white/10 cursor-pointer"
+            className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-white transition hover:bg-white/10"
           >
             <Bell className="h-5 w-5" />
             {notifications?.some((n) => !n.read) && (

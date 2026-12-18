@@ -1,15 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Home, ClipboardList, UtensilsCrossed, Wallet, User, ShoppingBag, Calendar, Filter,
+  Home, ClipboardList, UtensilsCrossed, Wallet, User,
   ChevronRight, Plus, Search, Phone, MessageSquare, ArrowLeft,
   Camera, Edit3, Trash2, BarChart3, Settings, Users, Tag, Star,
   HelpCircle, Download, Clock, PauseCircle, CheckCircle2, X,
   Building2, CreditCard, FileText, ShieldCheck, Store
 } from 'lucide-react';
 import PartnerHeader from '../common/PartnerHeader';
-import PartnerBannerCarousel from '../common/PartnerBannerCarousel';
-import PartnerDocumentsSection from '../common/PartnerDocumentsSection';
-import CustomSelect from '../common/CustomSelect';
 import {
   VendorStaffView,
   VendorOffersView,
@@ -89,30 +86,13 @@ export const VendorPanel = ({ onLogout }) => {
       showToast(`📞 Incoming call from ${alert.callerName || 'Customer/Rider'}`);
     };
 
-    const onNewNotification = (notif) => {
-      if (!notif?.id) return;
-      setNotifications((prev) => {
-        if (prev.some((n) => n.id === notif.id)) return prev;
-        return [{
-          id: notif.id,
-          title: notif.title,
-          desc: notif.desc || notif.message || '',
-          message: notif.message || notif.desc || '',
-          time: notif.time || 'Just now',
-          read: false
-        }, ...prev];
-      });
-    };
-
     socket.on('order:new', onNewOrder);
     socket.on('ride:chat', onRideChat);
     socket.on('ride:call_alert', onCallAlert);
-    socket.on('notification:new', onNewNotification);
     return () => {
       socket.off('order:new', onNewOrder);
       socket.off('ride:chat', onRideChat);
       socket.off('ride:call_alert', onCallAlert);
-      socket.off('notification:new', onNewNotification);
     };
   }, [resolvedRestaurantId]);
 
@@ -154,9 +134,8 @@ export const VendorPanel = ({ onLogout }) => {
     { id: 'c2', name: 'Starters', enabled: true },
     { id: 'c3', name: 'Chinese', enabled: true }
   ]);
-  const [categoryRequests, setCategoryRequests] = useState([]);
-  const [requestCategoryName, setRequestCategoryName] = useState('');
-  const [requestingCategory, setRequestingCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [addingCategory, setAddingCategory] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
@@ -178,27 +157,9 @@ export const VendorPanel = ({ onLogout }) => {
   const [withdrawing, setWithdrawing] = useState(false);
   const [payoutsList, setPayoutsList] = useState([]);
   const [transactionsList, setTransactionsList] = useState([]);
-  const [partnerBanners, setPartnerBanners] = useState([]);
   const [txFilter, setTxFilter] = useState('all'); // 'all' | 'credit' | 'debit'
   const [walletActivityTab, setWalletActivityTab] = useState('transactions'); // 'transactions' | 'payouts'
-  const [walletPeriod, setWalletPeriod] = useState('Today'); // 'Today' | 'Weekly' | 'Monthly' | 'Yearly' | 'Custom'
-  const [walletSection, setWalletSection] = useState('orders'); // 'orders' | 'payments' | 'reports'
-  const [walletSearch, setWalletSearch] = useState('');
-  const [walletStatusFilter, setWalletStatusFilter] = useState('all'); // 'all' | 'completed' | 'cancelled'
-  const [showWalletFilterBar, setShowWalletFilterBar] = useState(false);
-  const [walletCustomDate, setWalletCustomDate] = useState('');
-  const [showCustomDatePicker, setShowCustomDatePicker] = useState(false);
-  const [activeTimePicker, setActiveTimePicker] = useState(null); // null | 'open' | 'close'
-  const [tempTime, setTempTime] = useState({ hour: 10, minute: '00', period: 'AM' });
-  const [reportPeriod, setReportPeriod] = useState('Today'); // 'Today' | 'Weekly' | 'Monthly' | 'Custom Date'
-  const [reportFromDate, setReportFromDate] = useState(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  });
-  const [reportToDate, setReportToDate] = useState(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  });
+  const [walletPeriod, setWalletPeriod] = useState('Today'); // 'Today' | 'This Week' | 'This Month' | 'All Time'
   const [bankForm, setBankForm] = useState({
     accountHolder: '',
     bankName: '',
@@ -310,36 +271,11 @@ export const VendorPanel = ({ onLogout }) => {
               }))
             );
           }
-          if (Array.isArray(res.data.categoryRequests)) setCategoryRequests(res.data.categoryRequests);
           if (Array.isArray(res.data.staff)) setStaffList(res.data.staff);
           if (Array.isArray(res.data.offers)) setOffersList(res.data.offers);
           if (Array.isArray(res.data.reviews)) setReviewsList(res.data.reviews);
           if (Array.isArray(res.data.payouts)) setPayoutsList(res.data.payouts);
           if (Array.isArray(res.data.transactions)) setTransactionsList(res.data.transactions);
-          if (Array.isArray(res.data.notifications)) {
-            setNotifications((prev) => {
-              const prevReadIds = new Set(prev.filter((x) => x.read).map((x) => x.id));
-              return res.data.notifications.map((n) => ({
-                id: n.id,
-                title: n.title,
-                desc: n.message || n.desc || '',
-                message: n.message || n.desc || '',
-                time: n.created_at
-                  ? new Date(n.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                  : 'Recent',
-                read: Boolean(n.is_read || prevReadIds.has(n.id))
-              }));
-            });
-          }
-        }
-      });
-      apiRequest('/cms/banners').then((bRes) => {
-        if (bRes?.success && Array.isArray(bRes.banners)) {
-          setPartnerBanners(
-            bRes.banners.filter((b) =>
-              b.active !== false && ['vendor', 'partners'].includes(String(b.service || '').toLowerCase())
-            )
-          );
         }
       });
     };
@@ -437,43 +373,22 @@ export const VendorPanel = ({ onLogout }) => {
     showToast(isNew ? 'Menu item added!' : 'Menu item updated!');
   };
 
-  const handleExportCsv = (reportName, customOrders = null, fileSuffix = '') => {
-    const targetOrders = Array.isArray(customOrders) ? customOrders : orders;
-    let rows;
-    if (reportName === 'Item Wise Report') {
-      const itemMap = {};
-      targetOrders.forEach((o) => {
-        (o.items || []).forEach((it) => {
-          const name = it.name || 'Item';
-          const qty = Number(it.qty ?? it.quantity ?? 1);
-          const lineTotal = Number(it.price || 0) * qty;
-          if (!itemMap[name]) itemMap[name] = { qty: 0, gross: 0, orders: 0 };
-          itemMap[name].qty += qty;
-          itemMap[name].gross += lineTotal;
-          itemMap[name].orders += 1;
-        });
-      });
-      rows = [
-        ['Item Name', 'Quantity Sold', 'Gross Sales (INR)', 'Order Appearances'],
-        ...Object.entries(itemMap).map(([name, stats]) => [name, stats.qty, stats.gross, stats.orders])
-      ];
-    } else {
-      rows = [
-        ['Order ID', 'Date', 'Customer', 'Status', 'Gross (INR)', 'Platform Fee (INR)', 'Net Earnings (INR)'],
-        ...targetOrders.map((o) => {
-          const { gross, commission, net } = orderTotals(o);
-          return [o.id, o.placedAt || 'Recent', o.customerName, o.status, gross, commission, net];
-        })
-      ];
-    }
+  const handleExportCsv = (reportName) => {
+    const rows = [
+      ['Order ID', 'Date', 'Customer', 'Status', 'Gross (INR)', 'Platform Fee (INR)', 'Net Earnings (INR)'],
+      ...orders.map((o) => {
+        const { gross, commission, net } = orderTotals(o);
+        return [o.id, o.placedAt || 'Recent', o.customerName, o.status, gross, commission, net];
+      })
+    ];
     const csv = rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${reportName.toLowerCase().replace(/\s+/g, '_')}${fileSuffix ? `_${fileSuffix}` : ''}.csv`;
+    a.download = `${reportName.toLowerCase().replace(/\s+/g, '_')}.csv`;
     a.click();
-    showToast(`Downloaded ${reportName} CSV (${targetOrders.length} orders)`);
+    showToast(`Downloaded ${reportName} CSV`);
   };
 
   const navTabs = [
@@ -541,68 +456,14 @@ export const VendorPanel = ({ onLogout }) => {
   const avgOrderValue = activeNonRejectedOrders.length > 0
     ? Math.round(allTimeGross / activeNonRejectedOrders.length)
     : 0;
-  const parseOperatingHourBounds = (hoursStr) => {
-    const matches = String(hoursStr || '').match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?/gi) || [];
-    const to24 = (token, fallback) => {
-      if (!token) return fallback;
-      const m = token.match(/(\d{1,2})(?::\d{2})?\s*(AM|PM)?/i);
-      if (!m) return fallback;
-      let hr = Number(m[1]);
-      const ap = (m[2] || '').toUpperCase();
-      if (ap === 'PM' && hr < 12) hr += 12;
-      if (ap === 'AM' && hr === 12) hr = 0;
-      return Math.max(0, Math.min(23, hr));
-    };
-    const openHr = to24(matches[0], 9);
-    let closeHr = to24(matches[1], 23);
-    if (closeHr <= openHr) closeHr = Math.min(23, openHr + 12);
-    return { openHr, closeHr };
-  };
-  const { openHr, closeHr } = parseOperatingHourBounds(restaurant.operatingHours);
-  const operatingSlotHours = [0, 1, 2, 3, 4, 5, 6].map((i) =>
-    Math.round(openHr + (i * (closeHr - openHr)) / 6)
-  );
-  const formatHourLabel = (hr) => {
-    const h = ((hr % 24) + 24) % 24;
-    if (h === 0) return '12 AM';
-    if (h < 12) return `${h} AM`;
-    if (h === 12) return '12 PM';
-    return `${h - 12} PM`;
-  };
-  const computeSlotRevenues = (ordersList) =>
-    operatingSlotHours.map((hr, idx) => {
-      const nextHr = idx < operatingSlotHours.length - 1 ? operatingSlotHours[idx + 1] : closeHr + 1;
-      return ordersList.reduce((sum, o) => {
-        const h = o.createdAtMs ? new Date(o.createdAtMs).getHours() : openHr;
-        return h >= hr && h < Math.max(hr + 1, nextHr) ? sum + orderTotals(o).gross : sum;
-      }, 0);
-    });
-  const chartSlotHeights = computeSlotRevenues(todayOrdersList);
+  const chartSlotHeights = [8, 10, 12, 14, 16, 18, 20].map((hr) => {
+    const slotRevenue = todayOrdersList.reduce((sum, o) => {
+      const h = o.createdAtMs ? new Date(o.createdAtMs).getHours() : 12;
+      return h >= hr && h < hr + 2 ? sum + orderTotals(o).gross : sum;
+    }, 0);
+    return slotRevenue;
+  });
   const maxSlotRev = Math.max(1, ...chartSlotHeights);
-
-  const matchesReportRange = (ord) => {
-    if (reportPeriod === 'Today') return isWithinPeriod(ord, 'Today');
-    if (reportPeriod === 'Weekly') return isWithinPeriod(ord, 'This Week');
-    if (reportPeriod === 'Monthly') return isWithinPeriod(ord, 'This Month');
-    if (!ord.createdAtMs) return false;
-    const [fy, fm, fd] = String(reportFromDate || '').split('-').map(Number);
-    const [ty, tm, td] = String(reportToDate || reportFromDate || '').split('-').map(Number);
-    const startMs = fy && fm && fd ? new Date(fy, fm - 1, fd, 0, 0, 0, 0).getTime() : startOfTodayMs;
-    const endMs = ty && tm && td ? new Date(ty, tm - 1, td, 23, 59, 59, 999).getTime() : startMs + 86399999;
-    const minMs = Math.min(startMs, endMs);
-    const maxMs = Math.max(startMs, endMs);
-    return ord.createdAtMs >= minMs && ord.createdAtMs <= maxMs;
-  };
-  const reportActiveOrders = activeNonRejectedOrders.filter(matchesReportRange);
-  const reportAllOrders = orders.filter(matchesReportRange);
-  const reportGross = reportActiveOrders.reduce((s, o) => s + orderTotals(o).gross, 0);
-  const reportNet = reportActiveOrders.reduce((s, o) => s + orderTotals(o).net, 0);
-  const reportAvgOrderValue = reportActiveOrders.length > 0 ? Math.round(reportGross / reportActiveOrders.length) : 0;
-  const reportChartSlots = computeSlotRevenues(reportActiveOrders);
-  const reportMaxSlotRev = Math.max(1, ...reportChartSlots);
-  const reportFileSuffix = reportPeriod === 'Custom Date'
-    ? `${reportFromDate || 'custom'}_to_${reportToDate || reportFromDate || 'custom'}`
-    : reportPeriod.toLowerCase();
   const computedReviewRating = reviewsList.length > 0
     ? (reviewsList.reduce((s, r) => s + Number(r.rating || 5), 0) / reviewsList.length).toFixed(1)
     : restaurant.rating;
@@ -617,11 +478,21 @@ export const VendorPanel = ({ onLogout }) => {
 
       <PartnerHeader
         roleLabel="RESTAURANT PARTNER"
-        userName={restaurant.name}
+        userName={`${restaurant.name} · ${restaurant.address}`}
         notifications={notifications}
         onMarkAllRead={() => setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))}
         onToggleMenu={() => setMenuOpen((prev) => !prev)}
         onLogout={onLogout}
+        rightSlot={
+          <button
+            type="button"
+            onClick={handleToggleOpen}
+            className={`px-2.5 py-1 rounded-full text-[10px] font-black transition ${restaurant.isOpen ? 'bg-emerald-500 text-black' : 'bg-red-500 text-white'
+              }`}
+          >
+            {restaurant.isOpen ? 'OPEN' : 'CLOSED'}
+          </button>
+        }
       />
 
       <div className="flex-1 flex flex-col md:flex-row">
@@ -944,22 +815,24 @@ export const VendorPanel = ({ onLogout }) => {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">Category *</label>
-                    <CustomSelect
+                    <select
                       value={editingItem.category}
-                      onChange={(val) => setEditingItem((p) => ({ ...p, category: val }))}
-                      options={categories.map((c) => ({ value: c.name, label: c.name }))}
-                    />
+                      onChange={(e) => setEditingItem((p) => ({ ...p, category: e.target.value }))}
+                      className="w-full p-2.5 rounded-xl border border-gray-200 text-xs font-semibold"
+                    >
+                      {categories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+                    </select>
                   </div>
                   <div>
                     <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">Dietary</label>
-                    <CustomSelect
+                    <select
                       value={editingItem.isVeg ? 'veg' : 'nonveg'}
-                      onChange={(val) => setEditingItem((p) => ({ ...p, isVeg: val === 'veg' }))}
-                      options={[
-                        { value: 'veg', label: 'Veg' },
-                        { value: 'nonveg', label: 'Non-Veg' }
-                      ]}
-                    />
+                      onChange={(e) => setEditingItem((p) => ({ ...p, isVeg: e.target.value === 'veg' }))}
+                      className="w-full p-2.5 rounded-xl border border-gray-200 text-xs font-semibold"
+                    >
+                      <option value="veg">Veg</option>
+                      <option value="nonveg">Non-Veg</option>
+                    </select>
                   </div>
                 </div>
 
@@ -1020,72 +893,18 @@ export const VendorPanel = ({ onLogout }) => {
                 <span>Back</span>
               </button>
 
-              {/* Period & Custom Date Selector */}
-              <div className="bg-white rounded-2xl border border-gray-200 p-3 space-y-2.5">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {['Today', 'Weekly', 'Monthly', 'Custom Date'].map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => setReportPeriod(p)}
-                      className={`px-3 py-1.5 rounded-full text-[11px] font-black transition flex items-center gap-1 ${
-                        reportPeriod === p
-                          ? 'bg-[#FFD000] text-[#0D1321] shadow-sm'
-                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                      }`}
-                    >
-                      {p === 'Custom Date' && <Calendar className="w-3 h-3" />}
-                      <span>{p}</span>
-                    </button>
-                  ))}
-                </div>
-
-                {reportPeriod === 'Custom Date' && (
-                  <div className="grid grid-cols-2 gap-2 pt-1 border-t border-gray-100">
-                    <div>
-                      <label className="text-[10px] font-bold text-gray-500 block mb-1">From Date</label>
-                      <input
-                        type="date"
-                        value={reportFromDate}
-                        onChange={(e) => {
-                          setReportFromDate(e.target.value);
-                          if (!reportToDate || e.target.value > reportToDate) {
-                            setReportToDate(e.target.value);
-                          }
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-800 bg-gray-50 focus:outline-none focus:border-[#FFD000]"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] font-bold text-gray-500 block mb-1">To Date</label>
-                      <input
-                        type="date"
-                        value={reportToDate}
-                        min={reportFromDate}
-                        onChange={(e) => setReportToDate(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-800 bg-gray-50 focus:outline-none focus:border-[#FFD000]"
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-
               <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-4">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between">
                   <div>
-                    <span className="text-xs font-bold text-gray-500 block">
-                      {reportPeriod === 'Custom Date'
-                        ? `Sales (${reportFromDate === reportToDate ? reportFromDate : `${reportFromDate} → ${reportToDate}`})`
-                        : `${reportPeriod} Gross Sales`}
-                    </span>
-                    <p className="text-2xl font-black text-gray-900">₹{reportGross.toLocaleString('en-IN')}</p>
+                    <span className="text-xs font-bold text-gray-500 block">Today&apos;s Gross Sales</span>
+                    <p className="text-2xl font-black text-gray-900">₹{todayRevenue.toLocaleString('en-IN')}</p>
                     <span className="text-[11px] font-bold text-emerald-600">
-                      {reportActiveOrders.length} Orders · Net ₹{reportNet.toLocaleString('en-IN')}
+                      {todayOrdersList.length} Orders Today · Net ₹{todayNetRevenue.toLocaleString('en-IN')}
                     </span>
                   </div>
                   <div className="text-right text-xs">
-                    <span className="font-black block">{reportActiveOrders.length} Completed Orders</span>
-                    <span className="text-gray-500">₹{reportAvgOrderValue.toLocaleString('en-IN')} Avg. Order Value</span>
+                    <span className="font-black block">{activeNonRejectedOrders.length} Completed Orders</span>
+                    <span className="text-gray-500">₹{avgOrderValue.toLocaleString('en-IN')} Avg. Order Value</span>
                     <span className="text-[10px] text-emerald-700 font-bold block mt-0.5">
                       All-Time Net: ₹{allTimeNet.toLocaleString('en-IN')}
                     </span>
@@ -1093,12 +912,12 @@ export const VendorPanel = ({ onLogout }) => {
                 </div>
 
                 <div className="grid grid-cols-7 gap-2 items-end h-28 pt-2">
-                  {reportChartSlots.map((val, idx) => {
-                    const pct = reportGross > 0 ? Math.max(8, Math.round((val / reportMaxSlotRev) * 100)) : 8;
+                  {chartSlotHeights.map((val, idx) => {
+                    const pct = todayRevenue > 0 ? Math.max(8, Math.round((val / maxSlotRev) * 100)) : 8;
                     return (
                       <div key={idx} className="flex flex-col items-center gap-1 h-full justify-end">
                         <div className="w-full bg-emerald-500 rounded-t-md" style={{ height: `${pct}%` }} title={`₹${val}`} />
-                        <span className="text-[9px] text-gray-400 font-bold">{formatHourLabel(operatingSlotHours[idx])}</span>
+                        <span className="text-[9px] text-gray-400 font-bold">{8 + idx * 2}</span>
                       </div>
                     );
                   })}
@@ -1109,7 +928,7 @@ export const VendorPanel = ({ onLogout }) => {
                     <button
                       key={rep}
                       type="button"
-                      onClick={() => handleExportCsv(rep, rep === 'Order Report' ? reportAllOrders : reportActiveOrders, reportFileSuffix)}
+                      onClick={() => handleExportCsv(rep)}
                       className="w-full py-3 flex items-center justify-between text-xs font-bold hover:text-black"
                     >
                       <span>{rep}</span>
@@ -1460,14 +1279,14 @@ export const VendorPanel = ({ onLogout }) => {
                             </div>
                             <div className="space-y-1">
                               <label className="text-[10px] font-bold text-gray-500 uppercase block">Preferred Payout Mode</label>
-                              <CustomSelect
+                              <select
                                 value={bankForm.preferredMethod}
-                                onChange={(val) => setBankForm((p) => ({ ...p, preferredMethod: val }))}
-                                options={[
-                                  { value: 'Bank Transfer', label: 'Bank Transfer (IMPS / NEFT)' },
-                                  { value: 'UPI', label: 'UPI Instant Settlement' }
-                                ]}
-                              />
+                                onChange={(e) => setBankForm((p) => ({ ...p, preferredMethod: e.target.value }))}
+                                className="w-full p-2.5 rounded-xl border border-gray-200 font-bold bg-white"
+                              >
+                                <option value="Bank Transfer">Bank Transfer (IMPS / NEFT)</option>
+                                <option value="UPI">UPI Instant Settlement</option>
+                              </select>
                             </div>
                           </div>
                         </div>
@@ -1486,28 +1305,43 @@ export const VendorPanel = ({ onLogout }) => {
               })()}
 
               {subPage === 'documents' && (
-                <div className="bg-white rounded-2xl border border-gray-200 p-4">
-                  <PartnerDocumentsSection
-                    title="Business Documents"
-                    subtitle={`Compliance & food safety records for ${restaurant.name}`}
-                    partnerStatus={restaurant.status || 'approved'}
-                    documents={restaurant.documents}
-                    fallbackDocs={[
-                      { key: 'fssai', title: 'FSSAI Food License', sub: 'Valid Food Safety & Standards Registration', url: '', status: 'Verified' },
-                      { key: 'gst', title: 'GSTIN Registration', sub: 'Tax & Invoicing Compliance', url: '', status: 'Verified' },
-                      { key: 'pan', title: 'PAN & Owner KYC', sub: `Partner ID: ${restaurant.code}`, url: '', status: 'Verified' }
-                    ]}
-                    uploadFolder="vendor-docs"
-                    showToast={showToast}
-                    onSaveDocuments={async (nextDocs) => {
-                      setRestaurant((p) => ({ ...p, documents: nextDocs }));
-                      await apiRequest(`/vendor/${restaurant.id}/profile`, {
-                        method: 'PUT',
-                        body: JSON.stringify({ documents: nextDocs })
-                      });
-                    }}
-                    onRequestSupport={() => setSubPage('support')}
-                  />
+                <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs">
+                  <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                    <div>
+                      <h2 className="font-black text-sm text-gray-900">Business Documents</h2>
+                      <p className="text-[11px] text-gray-500">Compliance &amp; food safety records for {restaurant.name}</p>
+                    </div>
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-black">
+                      ✓ Verified Partner
+                    </span>
+                  </div>
+                  {[
+                    { title: 'FSSAI Food License', sub: 'Valid Food Safety & Standards Registration', status: 'Verified' },
+                    { title: 'GSTIN Registration', sub: 'Tax & Invoicing Compliance', status: 'Verified' },
+                    { title: 'PAN & Owner KYC', sub: `Partner ID: ${restaurant.code}`, status: 'Verified' }
+                  ].map((doc) => (
+                    <div key={doc.title} className="p-3 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                          <ShieldCheck className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <p className="font-black text-gray-900">{doc.title}</p>
+                          <p className="text-[10px] text-gray-500">{doc.sub}</p>
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-black shrink-0">
+                        ✓ {doc.status}
+                      </span>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setSubPage('support')}
+                    className="w-full py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 font-black text-xs cursor-pointer"
+                  >
+                    Request Document Update via Support
+                  </button>
                 </div>
               )}
 
@@ -1610,199 +1444,40 @@ export const VendorPanel = ({ onLogout }) => {
                       </button>
                     </div>
                   </div>
-                  <div className="p-4 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
+                  <div className="p-4 flex items-center justify-between gap-3">
+                    <div className="flex-1">
                       <span className="font-black text-xs block">Operating Hours</span>
-                      <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">
-                        {restaurant.operatingHours}
-                      </span>
+                      <input
+                        type="text"
+                        value={restaurant.operatingHours}
+                        onChange={(e) => setRestaurant((p) => ({ ...p, operatingHours: e.target.value }))}
+                        onBlur={async () => {
+                          await apiRequest(`/vendor/${restaurant.id}/settings`, { method: 'PUT', body: JSON.stringify({ operatingHours: restaurant.operatingHours }) });
+                          showToast('Operating hours saved');
+                        }}
+                        className="mt-1 w-full text-[11px] text-gray-700 font-semibold border border-gray-200 rounded-lg px-2.5 py-1.5"
+                      />
                     </div>
-                    {(() => {
-                      const matches = String(restaurant.operatingHours || '').match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?/gi) || [];
-                      const parseParts = (token, fallback) => {
-                        if (!token) return fallback;
-                        const m = token.match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?/i);
-                        if (!m) return fallback;
-                        let h = Number(m[1]);
-                        const min = String(m[2] || '00').padStart(2, '0');
-                        let ap = (m[3] || '').toUpperCase();
-                        if (!ap) {
-                          ap = h >= 12 ? 'PM' : 'AM';
-                          h = h % 12 || 12;
-                        }
-                        if (h === 0) h = 12;
-                        if (h > 12) h = h - 12;
-                        return { hour: h, minute: ['00', '15', '30', '45'].includes(min) ? min : '00', period: ap };
-                      };
-                      const formatParts = (p) => `${p.hour}:${p.minute} ${p.period}`;
-                      const openParts = parseParts(matches[0], { hour: 10, minute: '00', period: 'AM' });
-                      const closeParts = parseParts(matches[1], { hour: 11, minute: '00', period: 'PM' });
-
-                      const openPicker = (which) => {
-                        setTempTime(which === 'open' ? openParts : closeParts);
-                        setActiveTimePicker(which);
-                      };
-
-                      const applyTimePicker = async () => {
-                        const nextOpen = activeTimePicker === 'open' ? tempTime : openParts;
-                        const nextClose = activeTimePicker === 'close' ? tempTime : closeParts;
-                        const formatted = `${formatParts(nextOpen)} – ${formatParts(nextClose)}`;
-                        setRestaurant((p) => ({ ...p, operatingHours: formatted }));
-                        setActiveTimePicker(null);
-                        await apiRequest(`/vendor/${restaurant.id}/settings`, {
-                          method: 'PUT',
-                          body: JSON.stringify({ operatingHours: formatted })
-                        });
-                        showToast(`Operating hours saved (${formatted})`);
-                      };
-
-                      return (
-                        <>
-                          <div className="grid grid-cols-2 gap-2.5">
-                            <button
-                              type="button"
-                              onClick={() => openPicker('open')}
-                              className="text-left border border-gray-200 hover:border-[#FFD000] rounded-xl px-3 py-2 bg-gray-50 flex items-center justify-between gap-2 cursor-pointer transition"
-                            >
-                              <div>
-                                <span className="text-[10px] font-bold text-gray-500 block">Opening Time</span>
-                                <span className="text-xs font-black text-gray-900">{formatParts(openParts)}</span>
-                              </div>
-                              <Clock className="w-3.5 h-3.5 text-gray-500 shrink-0" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openPicker('close')}
-                              className="text-left border border-gray-200 hover:border-[#FFD000] rounded-xl px-3 py-2 bg-gray-50 flex items-center justify-between gap-2 cursor-pointer transition"
-                            >
-                              <div>
-                                <span className="text-[10px] font-bold text-gray-500 block">Closing Time</span>
-                                <span className="text-xs font-black text-gray-900">{formatParts(closeParts)}</span>
-                              </div>
-                              <Clock className="w-3.5 h-3.5 text-gray-500 shrink-0" />
-                            </button>
-                          </div>
-
-                          {activeTimePicker && (
-                            <div
-                              className="fixed inset-0 !mt-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4"
-                              onClick={() => setActiveTimePicker(null)}
-                            >
-                              <div
-                                className="bg-white rounded-2xl w-full max-w-[300px] p-4 space-y-3.5 shadow-2xl border border-gray-200"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <div className="flex items-center justify-between">
-                                  <div>
-                                    <h3 className="font-black text-sm text-gray-900">
-                                      {activeTimePicker === 'open' ? 'Opening Time' : 'Closing Time'}
-                                    </h3>
-                                    <p className="text-xs font-black text-emerald-700 mt-0.5">
-                                      Selected: {formatParts(tempTime)}
-                                    </p>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => setActiveTimePicker(null)}
-                                    className="w-7 h-7 rounded-lg bg-gray-100 flex items-center justify-center text-gray-500 cursor-pointer"
-                                  >
-                                    <X className="w-4 h-4" />
-                                  </button>
-                                </div>
-
-                                <div>
-                                  <span className="text-[10px] font-bold text-gray-500 uppercase block mb-1.5">Hour</span>
-                                  <div className="grid grid-cols-6 gap-1.5">
-                                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((hr) => (
-                                      <button
-                                        key={hr}
-                                        type="button"
-                                        onClick={() => setTempTime((p) => ({ ...p, hour: hr }))}
-                                        className={`py-1.5 rounded-lg text-xs font-black cursor-pointer transition ${
-                                          tempTime.hour === hr
-                                            ? 'bg-[#10151F] text-[#FFD000]'
-                                            : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                                        }`}
-                                      >
-                                        {hr}
-                                      </button>
-                                    ))}
-                                  </div>
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-2.5">
-                                  <div>
-                                    <span className="text-[10px] font-bold text-gray-500 uppercase block mb-1.5">Minute</span>
-                                    <div className="grid grid-cols-2 gap-1.5">
-                                      {['00', '15', '30', '45'].map((m) => (
-                                        <button
-                                          key={m}
-                                          type="button"
-                                          onClick={() => setTempTime((p) => ({ ...p, minute: m }))}
-                                          className={`py-1.5 rounded-lg text-xs font-black cursor-pointer transition ${
-                                            tempTime.minute === m
-                                              ? 'bg-[#10151F] text-[#FFD000]'
-                                              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                                          }`}
-                                        >
-                                          :{m}
-                                        </button>
-                                      ))}
-                                    </div>
-                                  </div>
-                                  <div>
-                                    <span className="text-[10px] font-bold text-gray-500 uppercase block mb-1.5">AM / PM</span>
-                                    <div className="grid grid-cols-2 gap-1.5">
-                                      {['AM', 'PM'].map((ap) => (
-                                        <button
-                                          key={ap}
-                                          type="button"
-                                          onClick={() => setTempTime((p) => ({ ...p, period: ap }))}
-                                          className={`py-1.5 rounded-lg text-xs font-black cursor-pointer transition ${
-                                            tempTime.period === ap
-                                              ? 'bg-[#FFD000] text-[#10151F]'
-                                              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                                          }`}
-                                        >
-                                          {ap}
-                                        </button>
-                                      ))}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <button
-                                  type="button"
-                                  onClick={applyTimePicker}
-                                  className="w-full py-2.5 rounded-xl bg-[#FFD000] hover:bg-amber-400 text-[#10151F] font-black text-xs cursor-pointer shadow-xs"
-                                >
-                                  Set {activeTimePicker === 'open' ? 'Opening' : 'Closing'} Time
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </>
-                      );
-                    })()}
                   </div>
                   <div className="p-4 flex items-center justify-between gap-3">
                     <div className="flex-1">
-                      <span className="font-black text-xs block mb-1">Preparation Time</span>
-                      <CustomSelect
+                      <span className="font-black text-xs block">Preparation Time</span>
+                      <select
                         value={restaurant.prepTime}
-                        onChange={async (prepTime) => {
+                        onChange={async (e) => {
+                          const prepTime = e.target.value;
                           setRestaurant((p) => ({ ...p, prepTime }));
                           await apiRequest(`/vendor/${restaurant.id}/settings`, { method: 'PUT', body: JSON.stringify({ prepTime }) });
                           showToast(`Prep time set to ${prepTime}`);
                         }}
-                        options={[
-                          { value: '15 Minutes', label: '15 Minutes' },
-                          { value: '20 Minutes', label: '20 Minutes' },
-                          { value: '25 Minutes', label: '25 Minutes' },
-                          { value: '30 Minutes', label: '30 Minutes' },
-                          { value: '45 Minutes', label: '45 Minutes' }
-                        ]}
-                      />
+                        className="mt-1 w-full text-[11px] text-gray-700 font-semibold border border-gray-200 rounded-lg px-2.5 py-1.5 bg-white"
+                      >
+                        <option value="15 Minutes">15 Minutes</option>
+                        <option value="20 Minutes">20 Minutes</option>
+                        <option value="25 Minutes">25 Minutes</option>
+                        <option value="30 Minutes">30 Minutes</option>
+                        <option value="45 Minutes">45 Minutes</option>
+                      </select>
                     </div>
                   </div>
                   <div className="p-4 flex items-center justify-between">
@@ -1839,8 +1514,6 @@ export const VendorPanel = ({ onLogout }) => {
                   restaurantId={restaurant.id}
                   offersList={offersList}
                   setOffersList={setOffersList}
-                  menuItems={menuItems}
-                  categories={categories}
                   showToast={showToast}
                 />
               )}
@@ -1857,7 +1530,6 @@ export const VendorPanel = ({ onLogout }) => {
               {subPage === 'support' && (
                 <VendorSupportView
                   restaurant={restaurant}
-                  onBack={() => setSubPage(null)}
                   showToast={showToast}
                 />
               )}
@@ -1877,25 +1549,11 @@ export const VendorPanel = ({ onLogout }) => {
                   </div>
                 </div>
                 <button
-                  type="button"
                   onClick={handleToggleOpen}
-                  className={`shrink-0 flex items-center gap-2 pl-3 pr-1.5 py-1.5 rounded-full border transition-all active:scale-95 cursor-pointer shadow-xs ${
-                    restaurant.isOpen
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                      : 'bg-red-50 border-red-200 text-red-600 hover:bg-red-100'
-                  }`}
-                  title="Tap to switch store Open / Closed"
-                >
-                  <span className="text-[11px] font-black tracking-wide uppercase">
-                    {restaurant.isOpen ? 'Open' : 'Closed'}
-                  </span>
-                  <span
-                    className={`w-9 h-5 rounded-full p-0.5 flex items-center transition-colors ${
-                      restaurant.isOpen ? 'bg-emerald-500 justify-end' : 'bg-red-500 justify-start'
+                  className={`px-3 py-1 rounded-full text-xs font-black ${restaurant.isOpen ? 'bg-emerald-500 text-white' : 'bg-red-500 text-white'
                     }`}
-                  >
-                    <span className="w-4 h-4 rounded-full bg-white shadow-sm" />
-                  </span>
+                >
+                  {restaurant.isOpen ? 'Open' : 'Offline'}
                 </button>
               </div>
 
@@ -1937,37 +1595,11 @@ export const VendorPanel = ({ onLogout }) => {
                 </div>
               </div>
 
-              {/* Admin Announcements / Partner Banner Section */}
-              {partnerBanners.length > 0 ? (
-                <PartnerBannerCarousel banners={partnerBanners} />
-              ) : (
-                <div className="rounded-2xl bg-white border border-gray-200 p-4 shadow-xs flex items-center justify-between gap-3">
-                  <div className="min-w-0 border-l-4 border-[#FFD000] pl-3">
-                    <span className="text-[9px] font-black uppercase tracking-wider text-amber-700 block">
-                      Partner Spotlight
-                    </span>
-                    <h3 className="font-black text-sm text-gray-900">Boost Orders with Offers &amp; Combos</h3>
-                    <p className="text-[11px] text-gray-500 mt-0.5">
-                      Admin announcements &amp; campaign banners will appear here.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSubPage('offers')}
-                    className="shrink-0 px-3 py-2 rounded-xl bg-[#FFD000] hover:bg-amber-400 text-[#10151F] text-[11px] font-black cursor-pointer active:scale-95 transition"
-                  >
-                    Create Offer
-                  </button>
-                </div>
-              )}
-
               {/* Today's Sales Line Chart */}
               <div onClick={() => setSubPage('reports')} className="bg-white p-4 rounded-2xl border border-gray-200 shadow-xs space-y-3 cursor-pointer">
                 <div className="flex items-center justify-between">
                   <div>
-                    <span className="text-xs font-bold text-gray-500 block">
-                      Today&apos;s Sales · {restaurant.operatingHours}
-                    </span>
+                    <span className="text-xs font-bold text-gray-500 block">Today&apos;s Sales</span>
                     <span className="text-xl font-black text-gray-900">₹{todayRevenue.toLocaleString('en-IN')}</span>
                   </div>
                   <ChevronRight className="w-4 h-4 text-gray-400" />
@@ -1990,9 +1622,7 @@ export const VendorPanel = ({ onLogout }) => {
                   })}
                 </svg>
                 <div className="flex justify-between text-[10px] text-gray-400 font-bold">
-                  {operatingSlotHours.map((hr, idx) => (
-                    <span key={idx}>{formatHourLabel(hr)}</span>
-                  ))}
+                  <span>8 AM</span><span>10 AM</span><span>12 PM</span><span>2 PM</span><span>4 PM</span><span>6 PM</span><span>8 PM</span>
                 </div>
               </div>
             </div>
@@ -2076,170 +1706,191 @@ export const VendorPanel = ({ onLogout }) => {
           {!subPage && activeTab === 'menu' && (
             <div className="p-4 space-y-3.5">
               <h1 className="text-lg font-black">Menu Management</h1>
-              <div className="relative">
-                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  value={menuSearch}
-                  onChange={(e) => setMenuSearch(e.target.value)}
-                  placeholder="Search food item..."
-                  className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-gray-200 bg-white text-xs font-medium"
-                />
+
+              <div className="grid grid-cols-2 gap-2 bg-white p-1.5 rounded-2xl border border-gray-200">
+                <button
+                  onClick={() => setMenuTab('items')}
+                  className={`py-2 rounded-xl text-xs font-black ${menuTab === 'items' ? 'bg-[#FFD000] text-black' : 'text-gray-600'}`}
+                >
+                  Items
+                </button>
+                <button
+                  onClick={() => setMenuTab('categories')}
+                  className={`py-2 rounded-xl text-xs font-black ${menuTab === 'categories' ? 'bg-[#FFD000] text-black' : 'text-gray-600'}`}
+                >
+                  Categories
+                </button>
               </div>
 
-              <div className="bg-white rounded-2xl border border-gray-200 divide-y divide-gray-100">
-                {menuItems
-                  .filter((m) => !menuSearch || m.name.toLowerCase().includes(menuSearch.toLowerCase()))
-                  .map((item) => (
-                    <div key={item.id} className="p-3.5 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        {item.image ? (
-                          <img src={item.image} alt={item.name} className="w-12 h-12 rounded-xl object-cover bg-gray-100" />
-                        ) : (
-                          <div className="w-12 h-12 rounded-xl bg-gray-100 border border-gray-200 flex items-center justify-center text-gray-400">
-                            <UtensilsCrossed className="w-4 h-4" />
+              {menuTab === 'items' ? (
+                <>
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      value={menuSearch}
+                      onChange={(e) => setMenuSearch(e.target.value)}
+                      placeholder="Search food item..."
+                      className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-gray-200 bg-white text-xs font-medium"
+                    />
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-gray-200 divide-y divide-gray-100">
+                    {menuItems
+                      .filter((m) => !menuSearch || m.name.toLowerCase().includes(menuSearch.toLowerCase()))
+                      .map((item) => (
+                        <div key={item.id} className="p-3.5 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3">
+                            {item.image ? (
+                              <img src={item.image} alt={item.name} className="w-12 h-12 rounded-xl object-cover bg-gray-100" />
+                            ) : (
+                              <div className="w-12 h-12 rounded-xl bg-gray-100 border border-gray-200 flex items-center justify-center text-gray-400">
+                                <UtensilsCrossed className="w-4 h-4" />
+                              </div>
+                            )}
+                            <div>
+                              <h4 className="font-black text-xs text-gray-900">{item.name}</h4>
+                              <span className="text-xs font-bold text-gray-600">₹{item.price}</span>
+                            </div>
                           </div>
-                        )}
-                        <div>
-                          <h4 className="font-black text-xs text-gray-900">{item.name}</h4>
-                          <span className="text-[11px] font-semibold text-gray-500 block">{item.category}</span>
-                          <span className="text-xs font-bold text-gray-700">₹{item.price}</span>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={item.available}
+                              onChange={async () => {
+                                const nextAvailable = !item.available;
+                                const res = await apiRequest(`/admin/menu-items/${item.id}`, {
+                                  method: 'PUT',
+                                  body: JSON.stringify({ is_available: nextAvailable })
+                                });
+                                if (res && !res.success) {
+                                  showToast(res.message || 'Failed to update availability');
+                                  return;
+                                }
+                                setMenuItems((p) => p.map((x) => (x.id === item.id ? { ...x, available: nextAvailable } : x)));
+                                showToast(`${item.name} marked ${nextAvailable ? 'available' : 'unavailable'}`);
+                              }}
+                              className="w-4 h-4 accent-emerald-600"
+                            />
+                            <button
+                              onClick={() => { setEditingItem(item); setSubPage('item_form'); }}
+                              className="p-1.5 rounded-lg bg-gray-100 hover:bg-gray-200"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={async () => {
+                                if (!window.confirm(`Delete "${item.name}" from menu?`)) return;
+                                const res = await apiRequest(`/admin/menu-items/${item.id}`, { method: 'DELETE' });
+                                if (res && !res.success) {
+                                  showToast(res.message || 'Failed to delete item');
+                                  return;
+                                }
+                                setMenuItems((p) => p.filter((x) => x.id !== item.id));
+                                showToast('Item deleted');
+                              }}
+                              className="p-1.5 rounded-lg bg-red-50 text-red-600"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={item.available}
-                          onChange={async () => {
-                            const nextAvailable = !item.available;
-                            const res = await apiRequest(`/admin/menu-items/${item.id}`, {
-                              method: 'PUT',
-                              body: JSON.stringify({ is_available: nextAvailable })
-                            });
-                            if (res && !res.success) {
-                              showToast(res.message || 'Failed to update availability');
-                              return;
-                            }
-                            setMenuItems((p) => p.map((x) => (x.id === item.id ? { ...x, available: nextAvailable } : x)));
-                            showToast(`${item.name} marked ${nextAvailable ? 'available' : 'unavailable'}`);
-                          }}
-                          className="w-4 h-4 accent-emerald-600"
-                        />
-                        <button
-                          onClick={() => { setEditingItem(item); setSubPage('item_form'); }}
-                          className="p-1.5 rounded-lg bg-gray-100 hover:bg-gray-200"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={async () => {
-                            if (!window.confirm(`Delete "${item.name}" from menu?`)) return;
-                            const res = await apiRequest(`/admin/menu-items/${item.id}`, { method: 'DELETE' });
-                            if (res && !res.success) {
-                              showToast(res.message || 'Failed to delete item');
-                              return;
-                            }
-                            setMenuItems((p) => p.filter((x) => x.id !== item.id));
-                            showToast('Item deleted');
-                          }}
-                          className="p-1.5 rounded-lg bg-red-50 text-red-600"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      ))}
+                  </div>
+
+                  <button
+                    onClick={() => {
+                      setEditingItem({ name: '', category: categories[0]?.name || 'Recommended', price: 199, offerPrice: 179, isVeg: false, available: true, description: '', image: '' });
+                      setSubPage('item_form');
+                    }}
+                    className="w-full py-3.5 rounded-2xl bg-[#FFD000] text-black font-black text-xs shadow-md"
+                  >
+                    + Add New Item
+                  </button>
+                </>
+              ) : (
+                <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3">
+                  <h3 className="font-black text-xs">Food Categories</h3>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const cleanName = newCategoryName.trim();
+                      if (!cleanName) {
+                        showToast('Please enter a category name');
+                        return;
+                      }
+                      if (categories.some((c) => c.name.trim().toLowerCase() === cleanName.toLowerCase())) {
+                        showToast(`Category "${cleanName}" already exists`);
+                        return;
+                      }
+                      if (addingCategory) return;
+                      setAddingCategory(true);
+                      try {
+                        const targetId = resolvedRestaurantId || restaurant.id;
+                        const res = await strictApiRequest(`/vendor/${targetId}/categories`, {
+                          method: 'POST',
+                          body: JSON.stringify({ name: cleanName, sortOrder: categories.length, active: true })
+                        });
+                        if (!res?.success || !res?.data) {
+                          showToast(res?.message || 'Failed to add category');
+                          return;
+                        }
+                        const created = res.data;
+                        setCategories((p) => [...p, { id: created.id, name: created.name, enabled: created.active !== false }]);
+                        setNewCategoryName('');
+                        showToast(`Category "${created.name}" added!`);
+                      } finally {
+                        setAddingCategory(false);
+                      }
+                    }}
+                    className="flex gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={newCategoryName}
+                      onChange={(e) => setNewCategoryName(e.target.value)}
+                      placeholder="New category name..."
+                      className="flex-1 px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold"
+                    />
+                    <button
+                      type="submit"
+                      disabled={addingCategory}
+                      className="px-3.5 py-2 rounded-xl bg-[#FFD000] text-black font-black text-xs shrink-0 disabled:opacity-50"
+                    >
+                      {addingCategory ? 'Adding...' : '+ Add Category'}
+                    </button>
+                  </form>
+                  {categories.map((c) => (
+                    <div key={c.id} className="p-3 rounded-xl bg-gray-50 border flex justify-between items-center text-xs font-bold">
+                      <span>{c.name}</span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (['c1', 'c2', 'c3'].includes(c.id)) {
+                            setCategories((p) => p.filter((x) => x.id !== c.id));
+                            showToast(`Category "${c.name}" deleted`);
+                            return;
+                          }
+                          const targetId = resolvedRestaurantId || restaurant.id;
+                          const res = await strictApiRequest(`/vendor/${targetId}/categories/${c.id}`, { method: 'DELETE' });
+                          if (!res?.success) {
+                            showToast(res?.message || 'Failed to delete category');
+                            return;
+                          }
+                          setCategories((p) => p.filter((x) => x.id !== c.id));
+                          showToast(`Category "${c.name}" deleted`);
+                        }}
+                        className="text-red-600"
+                      >
+                        Delete
+                      </button>
                     </div>
                   ))}
-              </div>
-
-              <button
-                onClick={() => {
-                  setEditingItem({ name: '', category: categories[0]?.name || 'Recommended', price: 199, offerPrice: 179, isVeg: false, available: true, description: '', image: '' });
-                  setSubPage('item_form');
-                }}
-                className="w-full py-3.5 rounded-2xl bg-[#FFD000] text-black font-black text-xs shadow-md cursor-pointer"
-              >
-                + Add New Item
-              </button>
-
-              {/* Request Custom Category from Admin */}
-              <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs">
-                <div>
-                  <h3 className="font-black text-xs text-gray-900">Need a Custom Category?</h3>
-                  <p className="text-[11px] text-gray-500 mt-0.5">
-                    Default categories are managed by Admin. Request a new category below and Admin will add it.
-                  </p>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {categories.map((c) => (
-                    <span key={c.id} className="px-2.5 py-1 rounded-full bg-gray-100 text-gray-700 text-[10px] font-bold">
-                      {c.name}
-                    </span>
-                  ))}
-                </div>
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const cleanName = requestCategoryName.trim();
-                    if (!cleanName) return;
-                    setRequestingCategory(true);
-                    const res = await apiRequest(`/vendor/${restaurant.id}/category-requests`, {
-                      method: 'POST',
-                      body: JSON.stringify({ categoryName: cleanName, restaurantName: restaurant.name })
-                    });
-                    setRequestingCategory(false);
-                    if (res && !res.success) {
-                      showToast(res.message || 'Failed to submit category request');
-                      return;
-                    }
-                    const created = res?.data || { id: 'creq_' + Date.now(), category_name: cleanName, status: 'pending' };
-                    setCategoryRequests((p) => [created, ...p]);
-                    setRequestCategoryName('');
-                    showToast(`Requested "${cleanName}" from Admin!`);
-                  }}
-                  className="flex gap-2"
-                >
-                  <input
-                    type="text"
-                    value={requestCategoryName}
-                    onChange={(e) => setRequestCategoryName(e.target.value)}
-                    placeholder="Request custom category (e.g. Shawarma)..."
-                    className="flex-1 px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold focus:outline-none focus:border-[#FFD000]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={requestingCategory}
-                    className="px-3.5 py-2 rounded-xl bg-[#10151F] text-[#FFD000] font-black text-xs shrink-0 cursor-pointer"
-                  >
-                    {requestingCategory ? 'Sending...' : 'Request'}
-                  </button>
-                </form>
-
-                {categoryRequests.length > 0 && (
-                  <div className="space-y-1.5 pt-2 border-t border-gray-100">
-                    <span className="text-[10px] font-black uppercase text-gray-400 block">Your Category Requests</span>
-                    {categoryRequests.slice(0, 5).map((reqItem) => {
-                      const st = String(reqItem.status || 'pending').toLowerCase();
-                      return (
-                        <div key={reqItem.id} className="flex items-center justify-between p-2 rounded-xl bg-gray-50 border border-gray-100">
-                          <span className="font-bold text-gray-800">{reqItem.category_name}</span>
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                            st === 'approved'
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : st === 'rejected'
-                                ? 'bg-red-100 text-red-700'
-                                : 'bg-amber-100 text-amber-800'
-                          }`}>
-                            {st}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              )}
             </div>
           )}
 
-          {/* TAB 4: WALLET & REPORTS (Replicated Orders & Reports / Payments / Reports UI) */}
+          {/* TAB 4: WALLET & BANKING */}
           {!subPage && activeTab === 'wallet' && (() => {
             const primaryBank = savedBanks.find((a) => a.isPrimary) || savedBanks[0] || (bankForm.accountNumber ? bankForm : null);
             const maskedAccount = primaryBank?.accountNumber ? `•••• ${String(primaryBank.accountNumber).slice(-4)}` : '';
@@ -2251,647 +1902,247 @@ export const VendorPanel = ({ onLogout }) => {
               .reduce((s, p) => s + Number(p.amount || 0), 0);
             const filteredTx = transactionsList.filter((t) => txFilter === 'all' || String(t.type || '').toLowerCase() === txFilter);
 
-            const now = new Date();
-            const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-            const startYear = new Date(now.getFullYear(), 0, 1).getTime();
-
-            const matchesWalletPeriod = (o) => {
-              if (!o.createdAtMs) return true;
-              if (walletPeriod === 'Custom' && walletCustomDate) {
-                const d = new Date(o.createdAtMs);
-                const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                return iso === walletCustomDate;
-              }
-              if (walletPeriod === 'Today') return o.createdAtMs >= startToday;
-              if (walletPeriod === 'Weekly' || walletPeriod === 'This Week') return o.createdAtMs >= startToday - 6 * 86400000;
-              if (walletPeriod === 'Monthly' || walletPeriod === 'This Month') return o.createdAtMs >= startToday - 29 * 86400000;
-              if (walletPeriod === 'Yearly') return o.createdAtMs >= startYear;
-              return true;
-            };
-
-            const periodAllOrders = orders.filter(matchesWalletPeriod);
-            const periodValidOrders = periodAllOrders.filter((o) => !['rejected', 'cancelled'].includes(String(o.status || '').toLowerCase()));
-            const wGross = periodValidOrders.reduce((s, o) => s + orderTotals(o).gross, 0);
-            const wNet = periodValidOrders.reduce((s, o) => s + orderTotals(o).net, 0);
+            const wGross = walletPeriod === 'Today'
+              ? todayRevenue
+              : walletPeriod === 'This Week'
+                ? weekRevenue
+                : walletPeriod === 'This Month'
+                  ? monthRevenue
+                  : allTimeGross;
+            const wNet = walletPeriod === 'Today'
+              ? todayNetRevenue
+              : walletPeriod === 'This Week'
+                ? weekNetRevenue
+                : walletPeriod === 'This Month'
+                  ? monthNetRevenue
+                  : allTimeNet;
             const wComm = Math.max(0, wGross - wNet);
-            const wCodPending = periodValidOrders
-              .filter((o) => String(o.paymentMethod || '').toLowerCase() === 'cash' && !['delivered', 'completed'].includes(String(o.status || '').toLowerCase()))
-              .reduce((s, o) => s + orderTotals(o).gross, 0);
-            const wPaidPayments = periodValidOrders
-              .filter((o) => String(o.paymentMethod || '').toLowerCase() !== 'cash' || ['delivered', 'completed'].includes(String(o.status || '').toLowerCase()))
-              .reduce((s, o) => s + orderTotals(o).net, 0);
-
-            const visibleHistoryOrders = periodAllOrders.filter((o) => {
-              const st = String(o.status || '').toLowerCase();
-              if (walletStatusFilter === 'completed' && !['delivered', 'completed'].includes(st)) return false;
-              if (walletStatusFilter === 'cancelled' && !['rejected', 'cancelled'].includes(st)) return false;
-              if (walletSearch.trim()) {
-                const q = walletSearch.trim().toLowerCase();
-                const itemsText = (o.items || []).map((it) => it.name).join(' ').toLowerCase();
-                return (
-                  String(o.id || '').toLowerCase().includes(q) ||
-                  String(o.customerName || '').toLowerCase().includes(q) ||
-                  itemsText.includes(q)
-                );
-              }
-              return true;
-            });
-
-            const yearRevenue = activeNonRejectedOrders
-              .filter((o) => !o.createdAtMs || o.createdAtMs >= startYear)
-              .reduce((s, o) => s + orderTotals(o).gross, 0);
-
-            const weekDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-            const daySales = weekDays.map((_, idx) => {
-              const targetJsDay = idx === 6 ? 0 : idx + 1;
-              return activeNonRejectedOrders
-                .filter((o) => o.createdAtMs && o.createdAtMs >= startToday - 6 * 86400000 && new Date(o.createdAtMs).getDay() === targetJsDay)
-                .reduce((s, o) => s + orderTotals(o).gross, 0);
-            });
-            const maxDaySale = Math.max(100, ...daySales);
-
-            const handleExportExcel = () => {
-              const rows = [
-                ['Order ID', 'Date', 'Customer', 'Items', 'Payment', 'Status', 'Gross (INR)', 'Platform Fee', 'Net (INR)'],
-                ...visibleHistoryOrders.map((o) => {
-                  const t = orderTotals(o);
-                  return [
-                    o.id,
-                    o.placedAt || '',
-                    o.customerName || 'Customer',
-                    (o.items || []).map((i) => `${i.name} x${i.qty || i.quantity || 1}`).join('; '),
-                    o.paymentMethod || 'UPI',
-                    o.status || '',
-                    t.gross,
-                    t.commission,
-                    t.net
-                  ];
-                })
-              ];
-              const csv = rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
-              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = `vride-vendor-orders-${walletPeriod.toLowerCase()}.csv`;
-              a.click();
-              URL.revokeObjectURL(url);
-              showToast('Excel (CSV) report downloaded!');
-            };
-
-            const handleExportPdf = () => {
-              window.print();
-            };
 
             return (
-              <div className="bg-[#F3F4F6] min-h-full pb-4">
-                {/* 1. Dark Navy Sub-Header + 3 Mode Pills */}
-                <div className="bg-[#0B1220] text-white px-4 pt-3 pb-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('home')}
-                      className="flex items-center gap-2 text-sm font-black text-white cursor-pointer"
-                    >
-                      <ArrowLeft className="w-4 h-4" />
-                      <span>Wallet &amp; Reports</span>
-                    </button>
+              <div className="p-4 space-y-4">
+                {/* 1. Hero Dark Wallet Card */}
+                <div className="bg-gradient-to-br from-[#10151F] via-[#1B2232] to-[#10151F] text-white rounded-3xl p-5 shadow-lg space-y-4 border border-white/10">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block">Available Wallet Balance</span>
+                      <p className="text-3xl font-black text-white mt-1">₹{Number(restaurant.walletBalance || 0).toLocaleString('en-IN')}</p>
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
                         setWithdrawAmount(restaurant.walletBalance > 0 ? String(Math.min(2500, restaurant.walletBalance)) : '');
                         setShowWithdraw(true);
                       }}
-                      className="px-3 py-1.5 rounded-full bg-[#FFD000] hover:bg-yellow-400 text-black font-black text-[11px] cursor-pointer"
+                      className="px-4 py-2.5 rounded-xl bg-[#FFD000] hover:bg-[#f2c600] text-black font-black text-xs cursor-pointer shrink-0 shadow-sm"
                     >
-                      Wallet: ₹{Number(restaurant.walletBalance || 0).toLocaleString('en-IN')} · Withdraw
+                      Withdraw →
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      { id: 'orders', label: 'Orders History', icon: ShoppingBag },
-                      { id: 'payments', label: 'Payments History', icon: Wallet },
-                      { id: 'reports', label: 'Reports', icon: BarChart3 }
-                    ].map((tab) => {
-                      const Icon = tab.icon;
-                      const active = walletSection === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setWalletSection(tab.id)}
-                          className={`py-2 px-2 rounded-xl text-[11px] font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                            active
-                              ? 'bg-[#FFD000] text-black shadow-sm'
-                              : 'bg-[#192234] text-gray-200 hover:bg-[#232E44]'
-                          }`}
-                        >
-                          <Icon className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">{tab.label}</span>
-                        </button>
-                      );
-                    })}
+                  {/* Linked Bank Pill inside Hero Card */}
+                  <div
+                    onClick={() => { setActiveTab('profile'); setSubPage('bank'); }}
+                    className="p-2.5 rounded-2xl bg-white/10 border border-white/10 flex items-center justify-between gap-2 cursor-pointer hover:bg-white/15 transition"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Building2 className="w-4 h-4 text-[#FFD000] shrink-0" />
+                      <span className="text-[11px] font-bold text-gray-100 truncate">
+                        {primaryBank?.bankName
+                          ? `${primaryBank.bankName}${maskedAccount ? ` · ${maskedAccount}` : ''}`
+                          : (primaryBank?.upiId || 'Link settlement bank account')}
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-black text-[#FFD000] whitespace-nowrap shrink-0">
+                      {primaryBank?.accountNumber ? 'Manage ›' : '+ Add ›'}
+                    </span>
+                  </div>
+
+                  {/* 3 Quick Mini Stats */}
+                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/10 text-center">
+                    <div>
+                      <span className="text-[10px] text-gray-400 block">Today Net</span>
+                      <span className="font-black text-sm text-emerald-400">₹{todayNetRevenue.toLocaleString('en-IN')}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-gray-400 block">Pending Payout</span>
+                      <span className="font-black text-sm text-[#FFD000]">₹{pendingPayoutsTotal.toLocaleString('en-IN')}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-gray-400 block">Total Settled</span>
+                      <span className="font-black text-sm text-white">₹{settledPayoutsTotal.toLocaleString('en-IN')}</span>
+                    </div>
                   </div>
                 </div>
 
-                <div className="p-3.5 space-y-3.5">
-                  {/* 2. Period Filter Strip + Custom Date */}
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="inline-flex items-center bg-white rounded-full p-1 border border-gray-200 shadow-2xs">
-                      {['Today', 'Weekly', 'Monthly', 'Yearly'].map((p) => (
-                        <button
-                          key={p}
-                          type="button"
-                          onClick={() => { setWalletPeriod(p); setShowCustomDatePicker(false); }}
-                          className={`px-3 py-1 rounded-full text-[11px] font-black transition cursor-pointer ${
-                            walletPeriod === p ? 'bg-[#FFD000] text-black shadow-xs' : 'text-gray-600 hover:text-black'
-                          }`}
-                        >
-                          {p}
-                        </button>
-                      ))}
-                    </div>
-
+                {/* 2. Single Clear Earnings Breakdown Card with Period Selector */}
+                <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs shadow-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-black text-sm text-gray-900">Earnings Breakdown</h3>
                     <button
                       type="button"
-                      onClick={() => setShowCustomDatePicker((prev) => !prev)}
-                      className={`px-3 py-1.5 rounded-full border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${
-                        walletPeriod === 'Custom'
-                          ? 'bg-[#FFD000] border-[#FFD000] text-black'
-                          : 'bg-white border-gray-200 text-gray-700'
-                      }`}
+                      onClick={() => setSubPage('reports')}
+                      className="text-[11px] font-black text-blue-600 hover:underline cursor-pointer whitespace-nowrap"
                     >
-                      <Calendar className="w-3.5 h-3.5" />
-                      <span>{walletPeriod === 'Custom' && walletCustomDate ? walletCustomDate : 'Custom Date'}</span>
+                      Reports ›
                     </button>
                   </div>
 
-                  {showCustomDatePicker && (
-                    <div className="bg-white rounded-2xl border border-gray-200 p-2.5 flex items-center justify-between gap-2 text-xs">
-                      <span className="font-bold text-gray-600">Select Date:</span>
-                      <input
-                        type="date"
-                        value={walletCustomDate}
-                        onChange={(e) => {
-                          setWalletCustomDate(e.target.value);
-                          setWalletPeriod('Custom');
-                        }}
-                        className="px-2.5 py-1 rounded-xl border border-gray-200 font-bold text-xs"
-                      />
-                    </div>
-                  )}
-
-                  {/* 3. 4 Summary Metric Cards */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3">
-                      <span className="text-[10px] font-bold text-slate-500 flex items-center gap-1">
-                        <ShoppingBag className="w-3 h-3 text-blue-600" /> Total Orders
-                      </span>
-                      <span className="text-lg font-black text-gray-900 mt-1 block">{periodAllOrders.length}</span>
-                    </div>
-                    <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-2xl p-3">
-                      <span className="text-[10px] font-bold text-emerald-700 flex items-center gap-1">
-                        <span>₹</span> Gross Sales
-                      </span>
-                      <span className="text-lg font-black text-gray-900 mt-1 block">₹{wGross.toLocaleString('en-IN')}</span>
-                    </div>
-                    <div className="bg-blue-50/70 border border-blue-200/80 rounded-2xl p-3">
-                      <span className="text-[10px] font-bold text-blue-700 flex items-center gap-1">
-                        <CreditCard className="w-3 h-3 text-blue-600" /> Total Payments
-                      </span>
-                      <span className="text-lg font-black text-gray-900 mt-1 block">₹{wPaidPayments.toLocaleString('en-IN')}</span>
-                    </div>
-                    <div className="bg-amber-50/80 border border-amber-200/80 rounded-2xl p-3">
-                      <span className="text-[10px] font-bold text-amber-800 flex items-center gap-1">
-                        <Clock className="w-3 h-3 text-amber-600" /> Pending Payout
-                      </span>
-                      <span className="text-lg font-black text-gray-900 mt-1 block">
-                        ₹{(pendingPayoutsTotal > 0 ? pendingPayoutsTotal : wCodPending).toLocaleString('en-IN')}
-                      </span>
-                    </div>
+                  <div className="grid grid-cols-4 gap-1 bg-gray-100 p-1 rounded-xl text-[10px] font-black">
+                    {['Today', 'This Week', 'This Month', 'All Time'].map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setWalletPeriod(p)}
+                        className={`py-1.5 rounded-lg cursor-pointer transition whitespace-nowrap ${
+                          walletPeriod === p ? 'bg-[#FFD000] text-black shadow-xs' : 'text-gray-600'
+                        }`}
+                      >
+                        {p === 'This Week' ? '7 Days' : p === 'This Month' ? '30 Days' : p}
+                      </button>
+                    ))}
                   </div>
 
-                  {/* SECTION 1: ORDERS HISTORY */}
-                  {walletSection === 'orders' && (
-                    <div className="bg-white rounded-2xl border border-gray-200 p-3.5 space-y-3 shadow-xs text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-black text-sm text-gray-900">Orders History</h3>
-                        <div className="flex items-center gap-1.5">
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="p-2.5 rounded-xl bg-gray-50 border border-gray-100">
+                      <span className="text-[9px] font-bold uppercase text-gray-500 block">Food Sales</span>
+                      <span className="text-sm font-black text-gray-900 mt-0.5 block">₹{wGross.toLocaleString('en-IN')}</span>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-red-50/70 border border-red-100">
+                      <span className="text-[9px] font-bold uppercase text-red-700 block">Fee ({Math.round(commissionRate * 100)}%)</span>
+                      <span className="text-sm font-black text-red-600 mt-0.5 block">-₹{wComm.toLocaleString('en-IN')}</span>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                      <span className="text-[9px] font-bold uppercase text-emerald-800 block">Your Net</span>
+                      <span className="text-sm font-black text-emerald-700 mt-0.5 block">₹{wNet.toLocaleString('en-IN')}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Tabbed Activity Center: Transactions | Payout Requests */}
+                <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs shadow-xs">
+                  <div className="grid grid-cols-2 gap-1.5 bg-gray-100 p-1 rounded-xl font-black text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setWalletActivityTab('transactions')}
+                      className={`py-2 rounded-lg cursor-pointer transition ${
+                        walletActivityTab === 'transactions' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-500'
+                      }`}
+                    >
+                      Transactions ({transactionsList.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWalletActivityTab('payouts')}
+                      className={`py-2 rounded-lg cursor-pointer transition ${
+                        walletActivityTab === 'payouts' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-500'
+                      }`}
+                    >
+                      Payout Requests ({payoutsList.length})
+                    </button>
+                  </div>
+
+                  {walletActivityTab === 'transactions' ? (
+                    <>
+                      <div className="flex items-center gap-1.5">
+                        {[
+                          { id: 'all', label: 'All' },
+                          { id: 'credit', label: 'Order Credits' },
+                          { id: 'debit', label: 'Bank Payouts' }
+                        ].map((f) => (
                           <button
+                            key={f.id}
                             type="button"
-                            onClick={handleExportExcel}
-                            className="px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100 text-emerald-800 font-black text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                            onClick={() => setTxFilter(f.id)}
+                            className={`px-3 py-1 rounded-full text-[11px] font-black cursor-pointer whitespace-nowrap ${
+                              txFilter === f.id ? 'bg-[#FFD000] text-black' : 'bg-gray-100 text-gray-600'
+                            }`}
                           >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>Excel</span>
+                            {f.label}
                           </button>
-                          <button
-                            type="button"
-                            onClick={handleExportPdf}
-                            className="px-2.5 py-1.5 rounded-xl border border-red-200 bg-red-50/60 hover:bg-red-100 text-red-700 font-black text-[11px] inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <FileText className="w-3.5 h-3.5" />
-                            <span>PDF</span>
-                          </button>
-                        </div>
+                        ))}
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <div className="relative flex-1">
-                          <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            value={walletSearch}
-                            onChange={(e) => setWalletSearch(e.target.value)}
-                            placeholder="Search by Order ID, Customer or Item"
-                            className="w-full pl-8 pr-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FFD000]"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setShowWalletFilterBar((p) => !p)}
-                          className={`p-2 rounded-xl border cursor-pointer ${
-                            walletStatusFilter !== 'all' || showWalletFilterBar
-                              ? 'bg-[#FFD000] border-[#FFD000] text-black'
-                              : 'bg-white border-gray-200 text-gray-600'
-                          }`}
-                          aria-label="Filter orders"
-                        >
-                          <Filter className="w-4 h-4" />
-                        </button>
-                      </div>
-
-                      {showWalletFilterBar && (
-                        <div className="flex items-center gap-1.5">
-                          {[
-                            { id: 'all', label: 'All' },
-                            { id: 'completed', label: 'Completed' },
-                            { id: 'cancelled', label: 'Cancelled' }
-                          ].map((st) => (
-                            <button
-                              key={st.id}
-                              type="button"
-                              onClick={() => setWalletStatusFilter(st.id)}
-                              className={`px-3 py-1 rounded-full text-[11px] font-black cursor-pointer ${
-                                walletStatusFilter === st.id ? 'bg-[#0B1220] text-[#FFD000]' : 'bg-gray-100 text-gray-600'
-                              }`}
-                            >
-                              {st.label}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
-                      {visibleHistoryOrders.length === 0 ? (
-                        <p className="text-gray-400 text-center py-6 font-semibold">No orders found for this period.</p>
+                      {filteredTx.length === 0 ? (
+                        <p className="text-gray-400 text-center py-6 font-semibold">No transactions recorded yet.</p>
                       ) : (
                         <div className="divide-y divide-gray-100">
-                          {visibleHistoryOrders.map((o) => {
-                            const st = String(o.status || '').toLowerCase();
-                            const isCancelled = ['rejected', 'cancelled'].includes(st);
-                            const isDone = ['delivered', 'completed'].includes(st);
-                            const totals = orderTotals(o);
-                            const itemCount = (o.items || []).reduce((s, it) => s + Number(it.qty || it.quantity || 1), 0) || 1;
-                            const thumb = menuItems.find((m) => m.name === o.items?.[0]?.name)?.image || '/images/biryani-hero.png';
+                          {filteredTx.map((tx) => {
+                            const isCredit = String(tx.type || '').toLowerCase() === 'credit';
                             return (
                               <button
-                                key={o.id}
+                                key={tx.id}
                                 type="button"
-                                onClick={() => { setSelectedOrderId(o.id); setSubPage('order_detail'); }}
-                                className="w-full text-left py-2.5 flex items-center justify-between gap-2.5 hover:bg-gray-50 rounded-xl px-1 transition cursor-pointer"
-                              >
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <img
-                                    src={thumb}
-                                    alt={o.items?.[0]?.name || 'Order'}
-                                    className="w-10 h-10 rounded-xl object-cover shrink-0 border border-gray-100"
-                                  />
-                                  <div className="min-w-0">
-                                    <span className="font-black text-gray-900 block truncate">#{o.id}</span>
-                                    <span className="text-[10px] text-gray-500 block truncate">{o.placedAt || 'Recent'}</span>
-                                  </div>
-                                </div>
-                                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
-                                  isCancelled
-                                    ? 'bg-red-100 text-red-700'
-                                    : isDone
-                                      ? 'bg-emerald-100 text-emerald-700'
-                                      : 'bg-amber-100 text-amber-800'
-                                }`}>
-                                  {isCancelled ? 'Cancelled' : isDone ? 'Completed' : (o.status || 'Active')}
-                                </span>
-                                <div className="flex items-center gap-1.5 shrink-0 text-right">
-                                  <div>
-                                    <span className="font-black text-gray-900 block">
-                                      ₹{isCancelled ? 0 : totals.gross.toLocaleString('en-IN')}
-                                    </span>
-                                    <span className="text-[10px] text-gray-500 block">
-                                      {itemCount} Item{itemCount > 1 ? 's' : ''} · {o.paymentMethod || 'UPI'}
-                                    </span>
-                                  </div>
-                                  <ChevronRight className="w-4 h-4 text-gray-400" />
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* SECTION 2: PAYMENTS HISTORY (Wallet Balance + Withdraw + Transactions & Payout Requests) */}
-                  {walletSection === 'payments' && (
-                    <div className="space-y-3.5">
-                      <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs shadow-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <div>
-                            <span className="text-[10px] font-bold uppercase text-gray-500 block">Available to Withdraw</span>
-                            <span className="text-2xl font-black text-gray-900">₹{Number(restaurant.walletBalance || 0).toLocaleString('en-IN')}</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setWithdrawAmount(restaurant.walletBalance > 0 ? String(Math.min(2500, restaurant.walletBalance)) : '');
-                              setShowWithdraw(true);
-                            }}
-                            className="px-4 py-2 rounded-xl bg-[#FFD000] hover:bg-yellow-400 text-black font-black text-xs cursor-pointer"
-                          >
-                            Withdraw to Bank →
-                          </button>
-                        </div>
-
-                        <div
-                          onClick={() => { setActiveTab('profile'); setSubPage('bank'); }}
-                          className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2 cursor-pointer hover:bg-gray-100"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Building2 className="w-4 h-4 text-amber-700 shrink-0" />
-                            <span className="text-[11px] font-bold text-gray-800 truncate">
-                              {primaryBank?.bankName
-                                ? `${primaryBank.bankName}${maskedAccount ? ` · ${maskedAccount}` : ''}`
-                                : (primaryBank?.upiId || 'Link settlement bank account')}
-                            </span>
-                          </div>
-                          <span className="text-[10px] font-black text-blue-700 shrink-0">
-                            {primaryBank?.accountNumber ? 'Manage ›' : '+ Add ›'}
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-2 pt-1">
-                          <div className="p-2.5 rounded-xl bg-gray-50 border border-gray-100">
-                            <span className="text-[9px] font-bold uppercase text-gray-500 block">Food Sales</span>
-                            <span className="text-sm font-black text-gray-900">₹{wGross.toLocaleString('en-IN')}</span>
-                          </div>
-                          <div className="p-2.5 rounded-xl bg-red-50/70 border border-red-100">
-                            <span className="text-[9px] font-bold uppercase text-red-700 block">Fee ({Math.round(commissionRate * 100)}%)</span>
-                            <span className="text-sm font-black text-red-600">-₹{wComm.toLocaleString('en-IN')}</span>
-                          </div>
-                          <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
-                            <span className="text-[9px] font-bold uppercase text-emerald-800 block">Your Net</span>
-                            <span className="text-sm font-black text-emerald-700">₹{wNet.toLocaleString('en-IN')}</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs shadow-xs">
-                        <div className="grid grid-cols-2 gap-1.5 bg-gray-100 p-1 rounded-xl font-black text-xs">
-                          <button
-                            type="button"
-                            onClick={() => setWalletActivityTab('transactions')}
-                            className={`py-2 rounded-lg cursor-pointer transition ${
-                              walletActivityTab === 'transactions' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-500'
-                            }`}
-                          >
-                            Transactions ({transactionsList.length})
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setWalletActivityTab('payouts')}
-                            className={`py-2 rounded-lg cursor-pointer transition ${
-                              walletActivityTab === 'payouts' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-500'
-                            }`}
-                          >
-                            Payout Requests ({payoutsList.length})
-                          </button>
-                        </div>
-
-                        {walletActivityTab === 'transactions' ? (
-                          <>
-                            <div className="flex items-center gap-1.5">
-                              {[
-                                { id: 'all', label: 'All' },
-                                { id: 'credit', label: 'Order Credits' },
-                                { id: 'debit', label: 'Bank Payouts' }
-                              ].map((f) => (
-                                <button
-                                  key={f.id}
-                                  type="button"
-                                  onClick={() => setTxFilter(f.id)}
-                                  className={`px-3 py-1 rounded-full text-[11px] font-black cursor-pointer whitespace-nowrap ${
-                                    txFilter === f.id ? 'bg-[#FFD000] text-black' : 'bg-gray-100 text-gray-600'
-                                  }`}
-                                >
-                                  {f.label}
-                                </button>
-                              ))}
-                            </div>
-
-                            {filteredTx.length === 0 ? (
-                              <p className="text-gray-400 text-center py-6 font-semibold">No transactions recorded yet.</p>
-                            ) : (
-                              <div className="divide-y divide-gray-100">
-                                {filteredTx.map((tx) => {
-                                  const isCredit = String(tx.type || '').toLowerCase() === 'credit';
-                                  return (
-                                    <button
-                                      key={tx.id}
-                                      type="button"
-                                      onClick={() => setSelectedWalletTx({ kind: 'tx', item: tx })}
-                                      className="w-full text-left flex items-center justify-between py-2.5 gap-2.5 hover:bg-gray-50/90 rounded-lg px-1 transition cursor-pointer"
-                                    >
-                                      <div className="flex items-center gap-2.5 min-w-0">
-                                        <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 font-black text-xs ${
-                                          isCredit ? 'bg-emerald-50 text-emerald-700' : 'bg-blue-50 text-blue-700'
-                                        }`}>
-                                          {isCredit ? '+' : '🏦'}
-                                        </div>
-                                        <div className="min-w-0">
-                                          <span className="font-black text-gray-900 block truncate">{tx.title || tx.category}</span>
-                                          <span className="text-[10px] text-gray-500 block truncate">{tx.category} · {tx.date || 'Recent'}</span>
-                                        </div>
-                                      </div>
-                                      <div className="flex items-center gap-1.5 shrink-0">
-                                        <div className="text-right">
-                                          <span className={`font-black block ${isCredit ? 'text-emerald-700' : 'text-gray-900'}`}>
-                                            {isCredit ? '+' : '-'}₹{Number(tx.amount || 0).toLocaleString('en-IN')}
-                                          </span>
-                                          <span className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full ${
-                                            tx.status === 'pending' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'
-                                          }`}>
-                                            {tx.status || 'paid'}
-                                          </span>
-                                        </div>
-                                        <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
-                                      </div>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </>
-                        ) : payoutsList.length === 0 ? (
-                          <p className="text-gray-400 text-center py-6 font-semibold">No payout requests yet.</p>
-                        ) : (
-                          <div className="divide-y divide-gray-100">
-                            {payoutsList.map((p) => (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => setSelectedWalletTx({ kind: 'payout', item: p })}
+                                onClick={() => setSelectedWalletTx({ kind: 'tx', item: tx })}
                                 className="w-full text-left flex items-center justify-between py-2.5 gap-2.5 hover:bg-gray-50/90 rounded-lg px-1 transition cursor-pointer"
                               >
                                 <div className="flex items-center gap-2.5 min-w-0">
-                                  <div className="w-8 h-8 rounded-xl bg-yellow-50 text-amber-800 flex items-center justify-center shrink-0">
-                                    <Building2 className="w-4 h-4" />
+                                  <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 font-black text-xs ${
+                                    isCredit ? 'bg-emerald-50 text-emerald-700' : 'bg-blue-50 text-blue-700'
+                                  }`}>
+                                    {isCredit ? '+' : '🏦'}
                                   </div>
                                   <div className="min-w-0">
-                                    <span className="font-black text-gray-900 block truncate">{p.bank_account || p.bank || 'Bank Account'}</span>
-                                    <span className="text-[10px] text-gray-500">{p.date || (p.created_at ? new Date(p.created_at).toLocaleDateString('en-IN') : 'Recent')}</span>
+                                    <span className="font-black text-gray-900 block truncate">{tx.title || tx.category}</span>
+                                    <span className="text-[10px] text-gray-500 block truncate">{tx.category} · {tx.date || 'Recent'}</span>
                                   </div>
                                 </div>
                                 <div className="flex items-center gap-1.5 shrink-0">
                                   <div className="text-right">
-                                    <span className="font-black text-gray-900 block">₹{Number(p.amount || 0).toLocaleString('en-IN')}</span>
+                                    <span className={`font-black block ${isCredit ? 'text-emerald-700' : 'text-gray-900'}`}>
+                                      {isCredit ? '+' : '-'}₹{Number(tx.amount || 0).toLocaleString('en-IN')}
+                                    </span>
                                     <span className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full ${
-                                      String(p.status).toLowerCase() === 'pending'
-                                        ? 'bg-amber-100 text-amber-700'
-                                        : String(p.status).toLowerCase() === 'rejected'
-                                          ? 'bg-red-100 text-red-700'
-                                          : 'bg-emerald-100 text-emerald-700'
+                                      tx.status === 'pending' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'
                                     }`}>
-                                      {p.status || 'pending'}
+                                      {tx.status || 'paid'}
                                     </span>
                                   </div>
                                   <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
                                 </div>
                               </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* SECTION 3: REPORTS */}
-                  {walletSection === 'reports' && (
-                    <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 text-xs shadow-xs">
-                      <div className="flex items-center justify-between">
-                        <h3 className="font-black text-sm text-gray-900">Detailed Revenue &amp; Settlement Report</h3>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={handleExportExcel}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-black text-[11px] cursor-pointer"
-                          >
-                            Excel
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleExportPdf}
-                            className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 border border-red-200 font-black text-[11px] cursor-pointer"
-                          >
-                            PDF
-                          </button>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="p-3 rounded-xl bg-gray-50 border border-gray-100">
-                          <span className="text-[10px] text-gray-500 font-bold block">All-Time Gross</span>
-                          <span className="text-base font-black text-gray-900">₹{allTimeGross.toLocaleString('en-IN')}</span>
-                        </div>
-                        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                          <span className="text-[10px] text-emerald-800 font-bold block">All-Time Net</span>
-                          <span className="text-base font-black text-emerald-700">₹{allTimeNet.toLocaleString('en-IN')}</span>
-                        </div>
-                        <div className="p-3 rounded-xl bg-gray-50 border border-gray-100">
-                          <span className="text-[10px] text-gray-500 font-bold block">Total Settled to Bank</span>
-                          <span className="text-base font-black text-gray-900">₹{settledPayoutsTotal.toLocaleString('en-IN')}</span>
-                        </div>
-                        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
-                          <span className="text-[10px] text-amber-800 font-bold block">Avg Order Value</span>
-                          <span className="text-base font-black text-gray-900">₹{avgOrderValue.toLocaleString('en-IN')}</span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* 4. Bottom Sales Report Card (Mon-Sun Bar Chart + Summary) */}
-                  {walletSection !== 'reports' && (
-                  <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 shadow-xs text-xs">
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-black text-sm text-gray-900">Sales Report</h3>
-                      <button
-                        type="button"
-                        onClick={() => setSubPage('reports')}
-                        className="text-[11px] font-black text-blue-600 hover:underline cursor-pointer"
-                      >
-                        View Details →
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-                      {/* Mon-Sun Green Vertical Bar Chart */}
-                      <div className="pt-2">
-                        <div className="h-24 flex items-end justify-between gap-1.5 px-1">
-                          {weekDays.map((day, idx) => {
-                            const val = daySales[idx];
-                            const pct = val > 0 ? Math.max(18, Math.round((val / maxDaySale) * 100)) : 14;
-                            return (
-                              <div key={day} className="flex-1 flex flex-col items-center gap-1 h-full justify-end">
-                                <div
-                                  title={`${day}: ₹${val.toLocaleString('en-IN')}`}
-                                  style={{ height: `${pct}%` }}
-                                  className={`w-full max-w-[18px] rounded-t-md transition-all ${
-                                    val > 0 ? 'bg-emerald-500' : 'bg-emerald-200/70'
-                                  }`}
-                                />
-                                <span className="text-[9px] font-bold text-gray-500">{day}</span>
-                              </div>
                             );
                           })}
                         </div>
-                      </div>
-
-                      {/* 4-Row Summary Box */}
-                      <div className="bg-gray-50 border border-gray-100 rounded-2xl p-3 space-y-2">
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-gray-600 font-semibold flex items-center gap-1.5">
-                            <Calendar className="w-3.5 h-3.5 text-gray-400" /> Today&apos;s Sales
-                          </span>
-                          <span className="font-black text-gray-900">₹{todayRevenue.toLocaleString('en-IN')}</span>
-                        </div>
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-gray-600 font-semibold flex items-center gap-1.5">
-                            <Calendar className="w-3.5 h-3.5 text-gray-400" /> This Week
-                          </span>
-                          <span className="font-black text-gray-900">₹{weekRevenue.toLocaleString('en-IN')}</span>
-                        </div>
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-gray-600 font-semibold flex items-center gap-1.5">
-                            <Calendar className="w-3.5 h-3.5 text-gray-400" /> This Month
-                          </span>
-                          <span className="font-black text-gray-900">₹{monthRevenue.toLocaleString('en-IN')}</span>
-                        </div>
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-gray-600 font-semibold flex items-center gap-1.5">
-                            <Calendar className="w-3.5 h-3.5 text-gray-400" /> This Year
-                          </span>
-                          <span className="font-black text-gray-900">₹{yearRevenue.toLocaleString('en-IN')}</span>
-                        </div>
-                      </div>
+                      )}
+                    </>
+                  ) : payoutsList.length === 0 ? (
+                    <p className="text-gray-400 text-center py-6 font-semibold">No payout requests yet.</p>
+                  ) : (
+                    <div className="divide-y divide-gray-100">
+                      {payoutsList.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setSelectedWalletTx({ kind: 'payout', item: p })}
+                          className="w-full text-left flex items-center justify-between py-2.5 gap-2.5 hover:bg-gray-50/90 rounded-lg px-1 transition cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-8 h-8 rounded-xl bg-yellow-50 text-amber-800 flex items-center justify-center shrink-0">
+                              <Building2 className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <span className="font-black text-gray-900 block truncate">{p.bank_account || p.bank || 'Bank Account'}</span>
+                              <span className="text-[10px] text-gray-500">{p.date || (p.created_at ? new Date(p.created_at).toLocaleDateString('en-IN') : 'Recent')}</span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="text-right">
+                              <span className="font-black text-gray-900 block">₹{Number(p.amount || 0).toLocaleString('en-IN')}</span>
+                              <span className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full ${
+                                String(p.status).toLowerCase() === 'pending'
+                                  ? 'bg-amber-100 text-amber-700'
+                                  : String(p.status).toLowerCase() === 'rejected'
+                                    ? 'bg-red-100 text-red-700'
+                                    : 'bg-emerald-100 text-emerald-700'
+                              }`}>
+                                {p.status || 'pending'}
+                              </span>
+                            </div>
+                            <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
+                          </div>
+                        </button>
+                      ))}
                     </div>
-                  </div>
                   )}
                 </div>
               </div>

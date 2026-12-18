@@ -1112,7 +1112,6 @@ export const vendorPanelController = {
           resolvedCity = parts[0];
         } else if (parts.length >= 2) {
           resolvedArea = parts[0];
-          // Pick city (skip trailing state/pincode/country if present)
           const nonPinParts = parts.filter((p) => !/^\d{6}$/.test(p) && !/^india$/i.test(p));
           resolvedCity = nonPinParts.length >= 2 ? nonPinParts[1] : nonPinParts[0];
         }

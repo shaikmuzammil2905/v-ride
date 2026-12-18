@@ -15,7 +15,6 @@ import { validateLocationAgainstBoundary } from '../../utils/boundaryHelper';
 import { getSocket } from '../../services/socket';
 import DrawerMenu from '../common/DrawerMenu';
 import MapComponent from '../common/MapComponent';
-import CustomSelect from '../common/CustomSelect';
 
 export const ParcelBooking = ({ onNavigate, onBack }) => {
   const {
@@ -301,9 +300,12 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
 
           <button
             type="button"
-            onClick={() => onNavigate('notifications')}
+            onClick={() => {
+              setShowNotifications(true);
+              setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+            }}
             aria-label="Notifications"
-            className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-white transition hover:bg-white/10 cursor-pointer"
+            className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-white transition hover:bg-white/10"
           >
             <Bell className="h-5 w-5" />
             {notifications?.some((n) => !n.read) && (
@@ -524,19 +526,22 @@ export const ParcelBooking = ({ onNavigate, onBack }) => {
             {/* Item Type dropdown matching reference screenshot */}
             <div>
               <label className="text-[10px] text-gray-500 font-semibold block mb-1">Item Type</label>
-              <CustomSelect
-                value={itemType}
-                onChange={(val) => setItemType(val)}
-                options={[
-                  { value: 'Documents', label: 'Documents' },
-                  { value: 'Clothes', label: 'Clothes & Apparel' },
-                  { value: 'Electronics', label: 'Electronics & Gadgets' },
-                  { value: 'Food & Snacks', label: 'Food & Home Snacks' },
-                  { value: 'Medicines', label: 'Medicines & Healthcare' },
-                  { value: 'Gift items', label: 'Gift items' },
-                  { value: 'Other', label: 'Other' }
-                ]}
-              />
+              <div className="relative">
+                <select
+                  value={itemType}
+                  onChange={(e) => setItemType(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-white text-xs font-bold text-gray-900 appearance-none focus:outline-none focus:border-black cursor-pointer"
+                >
+                  <option value="Documents">Documents</option>
+                  <option value="Clothes">Clothes & Apparel</option>
+                  <option value="Electronics">Electronics & Gadgets</option>
+                  <option value="Food & Snacks">Food & Home Snacks</option>
+                  <option value="Medicines">Medicines & Healthcare</option>
+                  <option value="Gift items">Gift items</option>
+                  <option value="Other">Other</option>
+                </select>
+                <ChevronDown className="w-4 h-4 text-gray-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
             </div>
 
             {/* Receiver Contact Details */}
