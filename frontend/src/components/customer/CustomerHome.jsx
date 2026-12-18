@@ -10,7 +10,7 @@ import DrawerMenu from '../common/DrawerMenu';
 import LocationPickerModal from '../common/LocationPickerModal';
 
 export const CustomerHome = ({ onNavigate, onSelectRestaurant, onRebookRide }) => {
-  const { currentUser, selectedLocation, selectedAddress, selectedCoords, activeRide, setActiveRide, activeFoodOrder, activeBoundary, notifications, setNotifications } = useApp();
+  const { currentUser, selectedLocation, selectedAddress, selectedCoords, activeRide, setActiveRide, activeFoodOrder, activeBoundary, notifications, setNotifications, t } = useApp();
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [popularRestaurants, setPopularRestaurants] = useState([]);
   const [recentRide, setRecentRide] = useState(null);
@@ -96,12 +96,9 @@ export const CustomerHome = ({ onNavigate, onSelectRestaurant, onRebookRide }) =
 
           <button
             type="button"
-            onClick={() => {
-              setShowNotifications(true);
-              setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-            }}
+            onClick={() => onNavigate('notifications')}
             aria-label="Notifications"
-            className="relative rounded-lg p-1.5 text-white transition hover:bg-white/10 active:scale-95"
+            className="relative rounded-lg p-1.5 text-white transition hover:bg-white/10 active:scale-95 cursor-pointer"
           >
             <Bell className="h-6 w-6" />
             {notifications?.some((n) => !n.read) && (
@@ -185,8 +182,8 @@ export const CustomerHome = ({ onNavigate, onSelectRestaurant, onRebookRide }) =
             </div>
             <div className="flex items-end justify-between gap-1">
               <div>
-                <h2 className="text-sm font-extrabold text-[#11151C] leading-tight">Rides</h2>
-                <p className="text-[9px] font-medium text-gray-600 leading-tight">Bike • Auto • Cab</p>
+                <h2 className="text-sm font-extrabold text-[#11151C] leading-tight">{t('nav_rides', 'Rides')}</h2>
+                <p className="text-[9px] font-medium text-gray-600 leading-tight">{t('bike_auto_cab', 'Bike • Auto • Cab')}</p>
               </div>
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#11151C] text-[#FFD400]">
                 <ChevronRight className="h-3.5 w-3.5" />
@@ -214,8 +211,8 @@ export const CustomerHome = ({ onNavigate, onSelectRestaurant, onRebookRide }) =
             </div>
             <div className="flex items-end justify-between gap-1">
               <div>
-                <h2 className="text-sm font-extrabold text-[#11151C] leading-tight">Food</h2>
-                <p className="text-[9px] font-medium text-gray-600 leading-tight">Order Online</p>
+                <h2 className="text-sm font-extrabold text-[#11151C] leading-tight">{t('nav_food', 'Food')}</h2>
+                <p className="text-[9px] font-medium text-gray-600 leading-tight">{t('order_food', 'Order Online')}</p>
               </div>
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#11151C] text-[#FF8FA3]">
                 <ChevronRight className="h-3.5 w-3.5" />
@@ -243,8 +240,8 @@ export const CustomerHome = ({ onNavigate, onSelectRestaurant, onRebookRide }) =
             </div>
             <div className="flex items-end justify-between gap-1">
               <div>
-                <h2 className="text-sm font-extrabold text-[#11151C] leading-tight">Parcel</h2>
-                <p className="text-[9px] font-medium text-gray-600 leading-tight">Send Anywhere</p>
+                <h2 className="text-sm font-extrabold text-[#11151C] leading-tight">{t('nav_parcel', 'Parcel')}</h2>
+                <p className="text-[9px] font-medium text-gray-600 leading-tight">{t('send_anywhere', 'Send Anywhere')}</p>
               </div>
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#11151C] text-[#C4B5FD]">
                 <ChevronRight className="h-3.5 w-3.5" />
@@ -289,7 +286,7 @@ export const CustomerHome = ({ onNavigate, onSelectRestaurant, onRebookRide }) =
                 type="button"
                 className="px-3 py-1.5 rounded-xl bg-[#FFD400] text-black font-black text-xs flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer shadow-xs"
               >
-                <span>Track Live</span>
+                <span>{t('track_live', 'Track Live')}</span>
                 <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
               </button>
             </div>

@@ -304,11 +304,9 @@ export const riderPanelController = {
           completedTripsToday,
           onlineTime: rider.isOnline ? 'Online' : '0h 0m',
           incentive: { current: incentiveCurrent, target: incentiveTarget, percent: incentivePercent },
-          highDemandAreas: [
-            { name: 'Miyapur', demand: 'High' },
-            { name: 'Kukatpally', demand: 'High' },
-            { name: 'Hitech City', demand: 'Medium' }
-          ],
+          highDemandAreas: Array.isArray(cfgRes.rows[0]?.value?.highDemandAreas)
+            ? cfgRes.rows[0].value.highDemandAreas
+            : [],
           availableJobs: [
             ...rideJobsRes.rows
               .filter((r) =>

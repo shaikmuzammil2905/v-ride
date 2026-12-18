@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { DEFAULT_HYDERABAD_DATA, apiRequest, authApiRequest } from '../services/api';
 import { getSocket, joinSocketRoom } from '../services/socket';
+import { translate } from '../utils/i18n';
 
 const AppContext = createContext();
 
@@ -9,6 +10,12 @@ export const AppProvider = ({ children }) => {
   const [currentPortal, setCurrentPortal] = useState('customer');
   // Mobile frame simulator mode for Customer App: true (phone mockup) | false (full responsive)
   const [isPhoneFrame, setIsPhoneFrame] = useState(true);
+  const [appLanguage, setAppLanguageState] = useState(() => localStorage.getItem('vride_pref_lang') || 'English');
+  const setAppLanguage = useCallback((lang) => {
+    setAppLanguageState(lang);
+    localStorage.setItem('vride_pref_lang', lang);
+  }, []);
+  const t = useCallback((key, fallback = '') => translate(appLanguage, key, fallback), [appLanguage]);
 
   // Unified Auth Session State
   const [authToken, setAuthToken] = useState(() => localStorage.getItem('vride_auth_token') || null);
@@ -261,22 +268,69 @@ export const AppProvider = ({ children }) => {
       }));
     };
 
+    const onNewNotification = (notif) => {
+      if (!notif?.id) return;
+      setNotifications((prev) => {
+        if (prev.some((n) => n.id === notif.id)) return prev;
+        return [{
+          id: notif.id,
+          title: notif.title,
+          desc: notif.desc || notif.message || '',
+          message: notif.message || notif.desc || '',
+          time: notif.time || 'Just now',
+          read: false
+        }, ...prev];
+      });
+    };
+
     socket.on('job:status_update', onJobStatus);
     socket.on('order:status_update', onOrderStatus);
     socket.on('rider:location_update', onRiderLocation);
+    socket.on('notification:new', onNewNotification);
 
     return () => {
       socket.off('job:status_update', onJobStatus);
       socket.off('order:status_update', onOrderStatus);
       socket.off('rider:location_update', onRiderLocation);
+      socket.off('notification:new', onNewNotification);
     };
   }, [authUser?.role, authUser?.id, currentUser?.id]);
 
   // Food Cart (starts empty; single-restaurant scoped)
   const [cartItems, setCartItems] = useState([]);
 
-  // Notifications (start empty; populated from real-time events)
+  // Notifications (loaded from backend + updated in real-time via Socket.io)
   const [notifications, setNotifications] = useState([]);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadNotifications = async () => {
+      try {
+        const uid = authUser?.id || currentUser?.id || '';
+        const res = await apiRequest(uid ? `/cms/notifications?userId=${encodeURIComponent(uid)}` : '/cms/notifications');
+        if (mounted && res?.success && Array.isArray(res.notifications)) {
+          const readIds = new Set(JSON.parse(localStorage.getItem('vride_read_notif_ids') || '[]'));
+          setNotifications(res.notifications.map((n) => ({
+            id: n.id,
+            title: n.title,
+            desc: n.message || '',
+            message: n.message || '',
+            time: n.created_at ? new Date(n.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent',
+            read: readIds.has(n.id)
+          })));
+        }
+      } catch { }
+    };
+    loadNotifications();
+    return () => { mounted = false; };
+  }, [authUser?.id]);
+
+  useEffect(() => {
+    const readIds = notifications.filter((n) => n.read).map((n) => n.id);
+    if (readIds.length > 0) {
+      localStorage.setItem('vride_read_notif_ids', JSON.stringify(readIds.slice(0, 100)));
+    }
+  }, [notifications]);
 
   // Save changes to localStorage
   useEffect(() => {
@@ -390,7 +444,10 @@ export const AppProvider = ({ children }) => {
         notifications,
         setNotifications,
         addMoneyToWallet,
-        deductFromWallet
+        deductFromWallet,
+        appLanguage,
+        setAppLanguage,
+        t
       }}
     >
       {children}

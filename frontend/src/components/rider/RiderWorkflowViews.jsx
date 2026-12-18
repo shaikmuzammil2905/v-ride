@@ -5,6 +5,7 @@ import {
   QrCode, Banknote, Clock
 } from 'lucide-react';
 import MapComponent from '../common/MapComponent';
+import CustomSelect from '../common/CustomSelect';
 import { apiRequest } from '../../services/api';
 
 /**
@@ -843,16 +844,16 @@ export const RideInProgressScreen = ({
         {showCancelModal && (
           <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 space-y-2.5 text-xs">
             <span className="font-black text-red-900 block">Select cancellation reason:</span>
-            <select
+            <CustomSelect
               value={cancelReason}
-              onChange={(e) => setCancelReason(e.target.value)}
-              className="w-full p-2 rounded-xl border border-red-200 bg-white font-bold text-xs"
-            >
-              <option value="Customer not reachable">Customer not reachable</option>
-              <option value="Customer asked to cancel">Customer asked to cancel</option>
-              <option value="Vehicle breakdown">Vehicle breakdown</option>
-              <option value="Wrong pickup address">Wrong pickup address</option>
-            </select>
+              onChange={(val) => setCancelReason(val)}
+              options={[
+                { value: 'Customer not reachable', label: 'Customer not reachable' },
+                { value: 'Customer asked to cancel', label: 'Customer asked to cancel' },
+                { value: 'Vehicle breakdown', label: 'Vehicle breakdown' },
+                { value: 'Wrong pickup address', label: 'Wrong pickup address' }
+              ]}
+            />
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -1198,7 +1199,7 @@ export const FoodDeliveryScreen = ({
               <button
                 type="button"
                 onClick={() => {
-                  navigator.clipboard?.writeText(callTarget.phone).catch(() => {});
+                  navigator.clipboard?.writeText(callTarget.phone).catch(() => { });
                   setCallTarget(null);
                 }}
                 className="w-full py-2.5 rounded-2xl bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-xs cursor-pointer"
@@ -1232,11 +1233,10 @@ export const FoodDeliveryScreen = ({
                 chatMessages.map((m) => (
                   <div key={m.id} className={`flex ${m.senderRole === 'rider' ? 'justify-end' : 'justify-start'}`}>
                     <div
-                      className={`max-w-[78%] px-3 py-2 rounded-2xl text-xs font-medium ${
-                        m.senderRole === 'rider'
+                      className={`max-w-[78%] px-3 py-2 rounded-2xl text-xs font-medium ${m.senderRole === 'rider'
                           ? 'bg-black text-[#FFD000] rounded-br-xs'
                           : 'bg-white border border-gray-200 text-gray-800 rounded-bl-xs'
-                      }`}
+                        }`}
                     >
                       {m.senderRole !== 'rider' && m.senderName && (
                         <span className="text-[9px] font-black text-gray-500 block mb-0.5">{m.senderName}</span>
